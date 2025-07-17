@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+
+{% block title %}Error - MyAnimeList{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-8 col-lg-6">
+        <div class="card border-danger">
+            <div class="card-header bg-danger text-white text-center">
+                <h4 class="mb-0">
+                    <i class="fas fa-exclamation-triangle me-2"></i>Error
+                </h4>
+            </div>
+            <div class="card-body text-center">
+                <div class="mb-4">
+                    <i class="fas fa-times-circle fa-5x text-danger"></i>
+                </div>
+                <h5 class="mb-3">Something went wrong</h5>
+                <div class="alert alert-danger">
+                    <code>{{ error }}</code>
+                </div>
+                
+                <div class="d-grid gap-2 d-md-block">
+                    <a href="{{ url_for('index') }}" class="btn btn-primary">
+                        <i class="fas fa-home me-1"></i>Back to Dashboard
+                    </a>
+                    <a href="{{ url_for('login') }}" class="btn btn-outline-secondary">
+                        <i class="fas fa-sign-in-alt me-1"></i>Re-authenticate
+                    </a>
+                </div>
+            </div>
+        </div>
+        
+        <div class="card mt-4">
+            <div class="card-header">
+                <h6 class="mb-0">
+                    <i class="fas fa-question-circle me-1"></i>Troubleshooting
+                </h6>
+            </div>
+            <div class="card-body">
+                <ul class="list-unstyled mb-0">
+                    <li class="mb-2">
+                        <i class="fas fa-key text-warning me-2"></i>
+                        Check if your authentication tokens are still valid
+                    </li>
+                    <li class="mb-2">
+                        <i class="fas fa-wifi text-info me-2"></i>
+                        Verify your internet connection
+                    </li>
+                    <li class="mb-2">
+                        <i class="fas fa-server text-danger me-2"></i>
+                        MyAnimeList API might be temporarily unavailable
+                    </li>
+                    <li class="mb-0">
+                        <i class="fas fa-redo text-success me-2"></i>
+                        Try refreshing the page or re-authenticating
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

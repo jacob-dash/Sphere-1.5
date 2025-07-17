@@ -1,0 +1,464 @@
+{% extends "base.html" %}
+
+{% block title %}{{ status_name }} - MyAnimeList{% endblock %}
+
+{% block content %}
+<div class="row">
+    <div class="col-12">
+        <h2 class="mb-4">
+            {% if status == 'watching' %}
+                <i class="fas fa-play text-success me-2"></i>
+            {% elif status == 'completed' %}
+                <i class="fas fa-check text-primary me-2"></i>
+            {% elif status == 'plan_to_watch' %}
+                <i class="fas fa-clock text-warning me-2"></i>
+            {% elif status == 'on_hold' %}
+                <i class="fas fa-pause text-info me-2"></i>
+            {% elif status == 'dropped' %}
+                <i class="fas fa-times text-danger me-2"></i>
+            {% endif %}
+            {{ status_name }}
+            <span class="badge bg-secondary ms-2">{{ anime_list|length }} entries</span>
+            {% if anime_list|length >= 1000 %}
+                <span class="badge bg-info ms-1">
+                    <i class="fas fa-info-circle me-1"></i>Complete List (Paginated)
+                </span>
+            {% endif %}
+        </h2>
+        
+        {% if anime_list|length > 1000 %}
+            <div class="alert alert-info mb-4">
+                <i class="fas fa-info-circle me-2"></i>
+                <strong>Large Collection Detected!</strong> 
+                You have {{ anime_list|length }} entries in this category. 
+                All entries have been loaded using pagination to overcome the 1000-item API limit.
+            </div>
+        {% endif %}
+    </div>
+</div>
+
+{% if anime_list %}
+    <!-- Add search/filter for large lists -->
+    {% if anime_list|length > 20 %}
+        <div class="row mb-4">
+            <div class="col-12">
+                <div class="card">
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-md-8">
+                                <input type="text" id="animeFilter" class="form-control" 
+                                       placeholder="Search through your {{ anime_list|length }} {{ status_name.lower() }} entries...">
+                            </div>
+                            <div class="col-md-4">
+                                <select id="sortBy" class="form-select">
+                                    <option value="title">Sort by Title</option>
+                                    <option value="score">Sort by Your Score</option>
+                                    <option value="mal_score">Sort by MAL Score</option>
+                                    <option value="updated">Sort by Last Updated</option>
+                                    {% if status == 'watching' %}
+                                        <option value="progress">Sort by Progress</option>
+                                    {% endif %}
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    {% endif %}
+
+    <div class="row" id="animeGrid">
+        {% for anime in anime_list %}
+            <div class="col-sm-6 col-md-4 col-lg-3 col-xl-2 mb-4 anime-card" 
+                 data-title="{{ anime.node.title.lower() }}"
+                 data-score="{{ anime.list_status.get('score', 0) }}"
+                 data-mal-score="{{ anime.node.get('mean', 0) }}"
+                 data-updated="{{ anime.list_status.get('updated_at', '') }}"
+                 {% if status == 'watching' %}
+                     data-progress="{{ (anime.list_status.get('num_episodes_watched', 0) / anime.node.get('num_episodes', 1) * 100) if anime.node.get('num_episodes', 0) > 0 else 0 }}"
+                 {% endif %}>
+                <div class="card h-100 anime-clickable" onclick="showAnimeDetails({{ anime.node.id }})" style="cursor: pointer;">
+                    {% if anime.node.get('main_picture') and anime.node.main_picture.get('medium') %}
+                        <img src="{{ anime.node.main_picture.medium }}" class="card-img-top" alt="{{ anime.node.title }}" style="height: 280px; object-fit: cover; border-radius: 0.375rem 0.375rem 0 0;">
+                    {% endif %}
+                    <div class="card-body p-3 d-flex flex-column">
+                        <h6 class="card-title mb-2" style="font-size: 0.9rem; line-height: 1.2;">{{ anime.node.title }}</h6>
+                        
+                        <!-- Episode Progress -->
+                        {% set episodes_watched = anime.list_status.get('num_episodes_watched', 0) %}
+                        {% set total_episodes = anime.node.get('num_episodes', 0) %}
+                        {% if total_episodes > 0 %}
+                            {% set progress = (episodes_watched / total_episodes * 100) %}
+                            <div class="mb-3">
+                                <div class="d-flex justify-content-between mb-1">
+                                    <small>Progress</small>
+                                    <small>{{ episodes_watched }}/{{ total_episodes }} ({{ "%.1f"|format(progress) }}%)</small>
+                                </div>
+                                <div class="progress" style="height: 8px;">
+                                    {% if status == 'watching' %}
+                                        <div class="progress-bar bg-success" style="width: {{ progress }}%"></div>
+                                    {% elif status == 'completed' %}
+                                        <div class="progress-bar bg-primary" style="width: 100%"></div>
+                                    {% elif status == 'plan_to_watch' %}
+                                        <div class="progress-bar bg-warning" style="width: {{ progress }}%"></div>
+                                    {% elif status == 'on_hold' %}
+                                        <div class="progress-bar bg-info" style="width: {{ progress }}%"></div>
+                                    {% elif status == 'dropped' %}
+                                        <div class="progress-bar bg-danger" style="width: {{ progress }}%"></div>
+                                    {% endif %}
+                                </div>
+                                
+                                <!-- Episode Control Buttons -->
+                                <div class="d-flex justify-content-center mt-2 gap-2">
+                                    <button class="btn btn-outline-danger btn-sm episode-btn" 
+                                            data-anime-id="{{ anime.node.id }}" 
+                                            data-action="decrement"
+                                            data-current="{{ episodes_watched }}"
+                                            data-total="{{ total_episodes }}"
+                                            onclick="event.stopPropagation();"
+                                            {% if episodes_watched <= 0 %}disabled{% endif %}>
+                                        <i class="fas fa-minus"></i>
+                                    </button>
+                                    <span class="badge bg-secondary px-3 py-2 episode-count" id="episodes-{{ anime.node.id }}">
+                                        {{ episodes_watched }}
+                                    </span>
+                                    <button class="btn btn-outline-success btn-sm episode-btn" 
+                                            data-anime-id="{{ anime.node.id }}" 
+                                            data-action="increment"
+                                            data-current="{{ episodes_watched }}"
+                                            data-total="{{ total_episodes }}"
+                                            onclick="event.stopPropagation();"
+                                            {% if episodes_watched >= total_episodes %}disabled{% endif %}>
+                                        <i class="fas fa-plus"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        {% else %}
+                            <div class="mb-3">
+                                <small class="text-muted">{{ episodes_watched }} episodes watched</small>
+                                
+                                <!-- Episode Control Buttons (for ongoing anime) -->
+                                <div class="d-flex justify-content-center mt-2 gap-2">
+                                    <button class="btn btn-outline-danger btn-sm episode-btn" 
+                                            data-anime-id="{{ anime.node.id }}" 
+                                            data-action="decrement"
+                                            data-current="{{ episodes_watched }}"
+                                            data-total="0"
+                                            {% if episodes_watched <= 0 %}disabled{% endif %}>
+                                        <i class="fas fa-minus"></i>
+                                    </button>
+                                    <span class="badge bg-secondary px-3 py-2 episode-count" id="episodes-{{ anime.node.id }}">
+                                        {{ episodes_watched }}
+                                    </span>
+                                    <button class="btn btn-outline-success btn-sm episode-btn" 
+                                            data-anime-id="{{ anime.node.id }}" 
+                                            data-action="increment"
+                                            data-current="{{ episodes_watched }}"
+                                            data-total="0">
+                                        <i class="fas fa-plus"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        {% endif %}
+
+                        <!-- Scores -->
+                        <div class="row mb-3">
+                            <div class="col-6">
+                                {% if anime.list_status.get('score', 0) > 0 %}
+                                    <span class="badge bg-primary">Your Score: {{ anime.list_status.score }}/10</span>
+                                {% else %}
+                                    <span class="badge bg-secondary">Not Rated</span>
+                                {% endif %}
+                            </div>
+                            <div class="col-6 text-end">
+                                {% if anime.node.get('mean', 0) > 0 %}
+                                    <span class="badge bg-success">MAL: {{ "%.1f"|format(anime.node.mean) }}/10</span>
+                                {% endif %}
+                            </div>
+                        </div>
+
+                        <!-- Genres -->
+                        {% if anime.node.get('genres') %}
+                            <div class="mb-3">
+                                {% for genre in anime.node.genres[:3] %}
+                                    <span class="badge bg-light text-dark me-1">{{ genre.name }}</span>
+                                {% endfor %}
+                                {% if anime.node.genres|length > 3 %}
+                                    <span class="badge bg-light text-dark">+{{ anime.node.genres|length - 3 }} more</span>
+                                {% endif %}
+                            </div>
+                        {% endif %}
+
+                        <!-- Last Updated - Always at bottom -->
+                        <div class="mt-auto">
+                            {% if anime.list_status.get('updated_at') %}
+                                <small class="text-muted">Last updated: {{ anime.list_status.updated_at[:10] }}</small>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        {% endfor %}
+    </div>
+{% else %}
+    <div class="row">
+        <div class="col-12">
+            <div class="alert alert-info text-center">
+                <i class="fas fa-info-circle me-2"></i>
+                No anime found in this category.
+            </div>
+        </div>
+    </div>
+{% endif %}
+
+<div class="row">
+    <div class="col-12 text-center">
+        <a href="{{ url_for('index') }}" class="btn btn-outline-secondary">
+            <i class="fas fa-arrow-left me-1"></i>Back to Dashboard
+        </a>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% if anime_list|length > 20 %}
+<script>
+// Search and filter functionality for large lists
+document.addEventListener('DOMContentLoaded', function() {
+    const filterInput = document.getElementById('animeFilter');
+    const sortSelect = document.getElementById('sortBy');
+    const animeCards = document.querySelectorAll('.anime-card');
+    
+    // Filter function
+    function filterAnime() {
+        const filterValue = filterInput.value.toLowerCase();
+        
+        animeCards.forEach(card => {
+            const title = card.dataset.title;
+            if (title.includes(filterValue)) {
+                card.style.display = '';
+            } else {
+                card.style.display = 'none';
+            }
+        });
+        
+        updateVisibleCount();
+    }
+    
+    // Sort function
+    function sortAnime() {
+        const sortBy = sortSelect.value;
+        const grid = document.getElementById('animeGrid');
+        const cardsArray = Array.from(animeCards);
+        
+        cardsArray.sort((a, b) => {
+            let aValue, bValue;
+            
+            switch(sortBy) {
+                case 'title':
+                    aValue = a.dataset.title;
+                    bValue = b.dataset.title;
+                    return aValue.localeCompare(bValue);
+                    
+                case 'score':
+                    aValue = parseFloat(a.dataset.score) || 0;
+                    bValue = parseFloat(b.dataset.score) || 0;
+                    return bValue - aValue; // Descending
+                    
+                case 'mal_score':
+                    aValue = parseFloat(a.dataset.malScore) || 0;
+                    bValue = parseFloat(b.dataset.malScore) || 0;
+                    return bValue - aValue; // Descending
+                    
+                case 'updated':
+                    aValue = a.dataset.updated || '';
+                    bValue = b.dataset.updated || '';
+                    return bValue.localeCompare(aValue); // Most recent first
+                    
+                case 'progress':
+                    aValue = parseFloat(a.dataset.progress) || 0;
+                    bValue = parseFloat(b.dataset.progress) || 0;
+                    return bValue - aValue; // Highest progress first
+                    
+                default:
+                    return 0;
+            }
+        });
+        
+        // Re-append sorted cards
+        cardsArray.forEach(card => grid.appendChild(card));
+        updateVisibleCount();
+    }
+    
+    // Update visible count
+    function updateVisibleCount() {
+        const visibleCards = Array.from(animeCards).filter(card => card.style.display !== 'none');
+        const totalCards = animeCards.length;
+        
+        // Update the badge in the header
+        const badge = document.querySelector('.badge.bg-secondary');
+        if (badge) {
+            badge.textContent = `${visibleCards.length} of ${totalCards} entries`;
+        }
+    }
+    
+    // Event listeners
+    filterInput.addEventListener('input', filterAnime);
+    sortSelect.addEventListener('change', sortAnime);
+});
+</script>
+{% endif %}
+
+<!-- Episode Update Functionality -->
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    // Handle episode increment/decrement buttons
+    document.querySelectorAll('.episode-btn').forEach(button => {
+        button.addEventListener('click', function() {
+            const animeId = this.dataset.animeId;
+            const action = this.dataset.action;
+            const currentEpisodes = parseInt(this.dataset.current);
+            const totalEpisodes = parseInt(this.dataset.total);
+            
+            let newEpisodes;
+            if (action === 'increment') {
+                newEpisodes = currentEpisodes + 1;
+                if (totalEpisodes > 0 && newEpisodes > totalEpisodes) {
+                    return; // Don't exceed total episodes
+                }
+            } else if (action === 'decrement') {
+                newEpisodes = Math.max(0, currentEpisodes - 1);
+            }
+            
+            updateEpisodeCount(animeId, newEpisodes, totalEpisodes);
+        });
+    });
+    
+    function updateEpisodeCount(animeId, newEpisodes, totalEpisodes) {
+        // Show loading state
+        const episodeSpan = document.getElementById(`episodes-${animeId}`);
+        const buttons = document.querySelectorAll(`[data-anime-id="${animeId}"]`);
+        const originalText = episodeSpan.textContent;
+        
+        episodeSpan.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+        buttons.forEach(btn => btn.disabled = true);
+        
+        // Make API call to update episode count
+        fetch('/api/update-episodes', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+                anime_id: animeId,
+                episodes_watched: newEpisodes
+            })
+        })
+        .then(response => response.json())
+        .then(data => {
+            if (data.success) {
+                // Update the UI
+                episodeSpan.textContent = newEpisodes;
+                
+                // Update button states
+                const incrementBtn = document.querySelector(`[data-anime-id="${animeId}"][data-action="increment"]`);
+                const decrementBtn = document.querySelector(`[data-anime-id="${animeId}"][data-action="decrement"]`);
+                
+                // Update data attributes
+                buttons.forEach(btn => {
+                    btn.dataset.current = newEpisodes;
+                });
+                
+                // Update button disabled states
+                decrementBtn.disabled = newEpisodes <= 0;
+                if (totalEpisodes > 0) {
+                    incrementBtn.disabled = newEpisodes >= totalEpisodes;
+                } else {
+                    incrementBtn.disabled = false;
+                }
+                
+                // Update progress bar
+                updateProgressBar(animeId, newEpisodes, totalEpisodes);
+                
+                // Show success notification
+                showNotification(`Updated episodes for anime to ${newEpisodes}`, 'success');
+                
+                // Refresh dashboard data if function exists (prefer silent background refresh)
+                if (typeof backgroundRefresh === 'function') {
+                    backgroundRefresh();
+                } else if (typeof refreshDashboard === 'function') {
+                    refreshDashboard();
+                }
+                
+                // Check if completed and show special notification
+                if (totalEpisodes > 0 && newEpisodes === totalEpisodes) {
+                    setTimeout(() => {
+                        showNotification('🎉 Congratulations! You completed this anime!', 'success');
+                    }, 500);
+                }
+            } else {
+                // Revert on error
+                episodeSpan.textContent = originalText;
+                showNotification('Error updating episodes: ' + (data.error || 'Unknown error'), 'error');
+            }
+        })
+        .catch(error => {
+            // Revert on error
+            episodeSpan.textContent = originalText;
+            showNotification('Network error updating episodes', 'error');
+            console.error('Error:', error);
+        })
+        .finally(() => {
+            // Re-enable buttons
+            buttons.forEach(btn => btn.disabled = false);
+            
+            // Update disabled states properly
+            const incrementBtn = document.querySelector(`[data-anime-id="${animeId}"][data-action="increment"]`);
+            const decrementBtn = document.querySelector(`[data-anime-id="${animeId}"][data-action="decrement"]`);
+            const currentEpisodes = parseInt(episodeSpan.textContent);
+            
+            decrementBtn.disabled = currentEpisodes <= 0;
+            if (totalEpisodes > 0) {
+                incrementBtn.disabled = currentEpisodes >= totalEpisodes;
+            }
+        });
+    }
+    
+    function updateProgressBar(animeId, episodes, totalEpisodes) {
+        if (totalEpisodes <= 0) return;
+        
+        const card = document.querySelector(`[data-anime-id="${animeId}"]`).closest('.anime-card');
+        const progressBar = card.querySelector('.progress-bar');
+        const progressText = card.querySelector('.d-flex.justify-content-between small:last-child');
+        
+        if (progressBar && progressText) {
+            const progress = (episodes / totalEpisodes) * 100;
+            progressBar.style.width = progress + '%';
+            progressText.textContent = `${episodes}/${totalEpisodes} (${progress.toFixed(1)}%)`;
+        }
+    }
+    
+    function showNotification(message, type) {
+        const alertClass = type === 'success' ? 'alert-success' : 'alert-danger';
+        const alertHtml = `
+            <div class="alert ${alertClass} alert-dismissible fade show position-fixed" 
+                 style="top: 80px; right: 20px; z-index: 9999; min-width: 300px;" role="alert">
+                ${message}
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+        `;
+        
+        document.body.insertAdjacentHTML('beforeend', alertHtml);
+        
+        // Auto-dismiss after 3 seconds
+        setTimeout(() => {
+            const alert = document.querySelector('.alert:last-of-type');
+            if (alert) {
+                const bsAlert = new bootstrap.Alert(alert);
+                bsAlert.close();
+            }
+        }, 3000);
+    }
+});
+</script>
+{% endblock %}

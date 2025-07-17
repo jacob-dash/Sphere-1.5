@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+
+{% block title %}Search Anime - MyAnimeList{% endblock %}
+
+{% block content %}
+<div class="row">
+    <div class="col-12">
+        <h2 class="mb-4">
+            <i class="fas fa-search me-2"></i>Search Anime
+        </h2>
+    </div>
+</div>
+
+<div class="row mb-4">
+    <div class="col-12">
+        <form method="GET" action="{{ url_for('search') }}">
+            <div class="input-group">
+                <input type="text" class="form-control form-control-lg" name="q" value="{{ query }}" 
+                       placeholder="Search for anime..." autofocus>
+                <button class="btn btn-primary btn-lg" type="submit">
+                    <i class="fas fa-search"></i> Search
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{% if query %}
+    <div class="row">
+        <div class="col-12">
+            <h4 class="mb-3">
+                Search Results for "{{ query }}"
+                {% if results %}
+                    <span class="badge bg-secondary ms-2">{{ results|length }} results</span>
+                {% endif %}
+            </h4>
+        </div>
+    </div>
+
+    {% if results %}
+        <div class="row">
+            {% for anime in results %}
+                <div class="col-sm-6 col-md-4 col-lg-3 col-xl-2 mb-4">
+                    <div class="card h-100 anime-clickable" onclick="showAnimeDetails({{ anime.node.id }})" style="cursor: pointer;">
+                        {% if anime.node.get('main_picture') and anime.node.main_picture.get('medium') %}
+                            <img src="{{ anime.node.main_picture.medium }}" class="card-img-top" 
+                                 alt="{{ anime.node.title }}" style="height: 280px; object-fit: cover; border-radius: 0.375rem 0.375rem 0 0;">
+                        {% endif %}
+                        <div class="card-body p-3 d-flex flex-column">
+                            <h6 class="card-title mb-2" style="font-size: 0.9rem; line-height: 1.2;">{{ anime.node.title }}</h6>
+                            
+                            <!-- Episodes and Score -->
+                            <div class="row mb-3">
+                                <div class="col-8">
+                                    {% set episode_count = anime.node.get('num_episodes') %}
+                                    {% set media_type = anime.node.get('media_type', '') %}
+                                    {% set status = anime.node.get('status', '') %}
+                                    
+                                    <!-- Episode/Type Information -->
+                                    {% if episode_count is not none and episode_count > 0 %}
+                                        <span class="badge bg-info me-1">{{ episode_count }} episode{{ 's' if episode_count != 1 else '' }}</span>
+                                    {% elif episode_count == 0 or status == 'currently_airing' %}
+                                        <span class="badge bg-warning me-1">Ongoing</span>
+                                    {% elif media_type == 'movie' %}
+                                        <span class="badge bg-primary me-1">Movie</span>
+                                    {% elif media_type == 'ova' %}
+                                        <span class="badge bg-primary me-1">OVA</span>
+                                    {% elif media_type == 'special' %}
+                                        <span class="badge bg-primary me-1">Special</span>
+                                    {% elif media_type == 'music' %}
+                                        <span class="badge bg-primary me-1">Music</span>
+                                    {% else %}
+                                        <span class="badge bg-secondary me-1">{{ media_type|title if media_type else 'TV Series' }}</span>
+                                    {% endif %}
+                                    
+                                    <!-- Media Type Badge (if episodes are shown) -->
+                                    {% if episode_count is not none and episode_count > 0 and media_type %}
+                                        <span class="badge bg-outline-secondary">{{ media_type|title }}</span>
+                                    {% endif %}
+                                </div>
+                                <div class="col-4 text-end">
+                                    {% if anime.node.get('mean', 0) > 0 %}
+                                        <span class="badge bg-success">★ {{ "%.1f"|format(anime.node.mean) }}</span>
+                                    {% endif %}
+                                </div>
+                            </div>
+
+                            <!-- Genres -->
+                            {% if anime.node.get('genres') and anime.node.genres|length > 0 %}
+                                <div class="mb-3">
+                                    <small class="text-muted d-block mb-1">Genres:</small>
+                                    {% for genre in anime.node.genres[:4] %}
+                                        <span class="badge bg-light text-dark me-1 mb-1">{{ genre.name }}</span>
+                                    {% endfor %}
+                                    {% if anime.node.genres|length > 4 %}
+                                        <span class="badge bg-light text-dark mb-1">+{{ anime.node.genres|length - 4 }} more</span>
+                                    {% endif %}
+                                </div>
+                            {% endif %}
+
+                            <!-- Synopsis Preview -->
+                            {% if anime.node.get('synopsis') %}
+                                <p class="card-text text-muted small flex-grow-1">
+                                    {{ anime.node.synopsis[:100] }}{% if anime.node.synopsis|length > 100 %}...{% endif %}
+                                </p>
+                            {% endif %}
+
+                            <!-- Start Date - Always at bottom -->
+                            <div class="mt-auto">
+                                {% if anime.node.get('start_date') %}
+                                    <small class="text-muted">Started: {{ anime.node.start_date }}</small>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="row">
+            <div class="col-12">
+                <div class="alert alert-warning text-center">
+                    <i class="fas fa-exclamation-triangle me-2"></i>
+                    No results found for "{{ query }}". Try searching with different keywords.
+                </div>
+            </div>
+        </div>
+    {% endif %}
+{% else %}
+    <div class="row">
+        <div class="col-12">
+            <div class="alert alert-info text-center">
+                <i class="fas fa-info-circle me-2"></i>
+                Enter a search term to find anime in the MyAnimeList database.
+            </div>
+        </div>
+    </div>
+{% endif %}
+
+<div class="row">
+    <div class="col-12 text-center">
+        <a href="{{ url_for('index') }}" class="btn btn-outline-secondary">
+            <i class="fas fa-arrow-left me-1"></i>Back to Dashboard
+        </a>
+    </div>
+</div>
+{% endblock %}

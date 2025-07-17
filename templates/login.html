@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block title %}Login - MyAnimeList{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-md-6 col-lg-4">
+        <div class="card">
+            <div class="card-header bg-primary text-white text-center">
+                <h4 class="mb-0">
+                    <i class="fas fa-tv me-2"></i>MyAnimeList Dashboard
+                </h4>
+            </div>
+            <div class="card-body text-center">
+                <div class="mb-4">
+                    <i class="fas fa-user-circle fa-5x text-muted"></i>
+                </div>
+                <h5 class="mb-3">Authentication Required</h5>
+                <p class="text-muted mb-4">
+                    Please authenticate with your MyAnimeList account to access your anime dashboard.
+                </p>
+                
+                <div class="d-grid gap-2">
+                    <a href="{{ url_for('authenticate') }}" class="btn btn-primary btn-lg">
+                        <i class="fas fa-sign-in-alt me-2"></i>Login with MyAnimeList
+                    </a>
+                </div>
+                
+                <div class="mt-4">
+                    <small class="text-muted">
+                        <i class="fas fa-shield-alt me-1"></i>
+                        Secure OAuth 2.0 authentication
+                    </small>
+                </div>
+            </div>
+        </div>
+        
+        <div class="card mt-4">
+            <div class="card-header">
+                <h6 class="mb-0">
+                    <i class="fas fa-info-circle me-1"></i>Features
+                </h6>
+            </div>
+            <div class="card-body">
+                <ul class="list-unstyled mb-0">
+                    <li class="mb-2">
+                        <i class="fas fa-chart-bar text-primary me-2"></i>
+                        View detailed anime statistics
+                    </li>
+                    <li class="mb-2">
+                        <i class="fas fa-list text-success me-2"></i>
+                        Browse your anime lists by status
+                    </li>
+                    <li class="mb-2">
+                        <i class="fas fa-search text-info me-2"></i>
+                        Search MyAnimeList database
+                    </li>
+                    <li class="mb-0">
+                        <i class="fas fa-mobile-alt text-warning me-2"></i>
+                        Mobile-friendly interface
+                    </li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

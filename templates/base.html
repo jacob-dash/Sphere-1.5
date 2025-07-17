@@ -1,0 +1,765 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}MyAnimeList Dashboard{% endblock %}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+    <nav class="navbar navbar-expand-lg navbar-dark anime-navbar">
+        <div class="container-fluid px-4">
+            <a class="navbar-brand anime-brand" href="{{ url_for('index') }}">
+                <div class="brand-container">
+                    <i class="fas fa-torii-gate me-2 brand-icon"></i>
+                    <span class="brand-text">
+                        <span class="brand-main">Anime</span>
+                        <span class="brand-sub">Admin</span>
+                    </span>
+                </div>
+            </a>
+            
+            <button class="navbar-toggler anime-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav me-auto">
+                    <!-- Left side navigation items can go here if needed -->
+                </ul>
+                
+                <!-- Right-aligned Search Box -->
+                <div class="navbar-search">
+                    <div class="search-container-nav">
+                        <input type="text" id="navSearchInput" class="nav-search-input" placeholder="Search anime..." autocomplete="off">
+                        <i class="fas fa-search search-icon-nav"></i>
+                        <div id="navSearchResults" class="nav-search-results d-none"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <main class="container px-4 py-4">
+        {% block content %}{% endblock %}
+    </main>
+
+    <!-- Anime Details Modal -->
+    <div class="modal fade" id="animeModal" tabindex="-1" aria-labelledby="animeModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="animeModalLabel">Anime Details</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body" id="animeModalBody">
+                    <div class="text-center">
+                        <div class="spinner-border" role="status">
+                            <span class="visually-hidden">Loading...</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer" id="animeModalFooter">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                    <div class="dropdown d-inline">
+                        <button class="btn btn-primary dropdown-toggle" type="button" id="statusDropdownButton" data-bs-toggle="dropdown" aria-expanded="false">
+                            <i class="fas fa-spinner fa-spin me-1"></i>Loading Status...
+                        </button>
+                        <ul class="dropdown-menu">
+                            <li><a class="dropdown-item" href="#" onclick="updateAnimeStatus(animeModalId, 'plan_to_watch', 'Plan to Watch')">
+                                <i class="fas fa-clock me-2"></i>Plan to Watch
+                            </a></li>
+                            <li><a class="dropdown-item" href="#" onclick="updateAnimeStatus(animeModalId, 'watching', 'Watching')">
+                                <i class="fas fa-play me-2"></i>Watching
+                            </a></li>
+                            <li><a class="dropdown-item" href="#" onclick="updateAnimeStatus(animeModalId, 'completed', 'Completed')">
+                                <i class="fas fa-check me-2"></i>Completed
+                            </a></li>
+                            <li><a class="dropdown-item" href="#" onclick="updateAnimeStatus(animeModalId, 'on_hold', 'On Hold')">
+                                <i class="fas fa-pause me-2"></i>On Hold
+                            </a></li>
+                            <li><a class="dropdown-item" href="#" onclick="updateAnimeStatus(animeModalId, 'dropped', 'Dropped')">
+                                <i class="fas fa-times me-2"></i>Dropped
+                            </a></li>
+                            <li><hr class="dropdown-divider"></li>
+                            <li><a class="dropdown-item text-danger" href="#" onclick="updateAnimeStatus(animeModalId, 'remove', 'Remove from List')">
+                                <i class="fas fa-trash me-2"></i>Remove from List
+                            </a></li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    
+    <script>
+        // Dark mode is now permanently enabled
+        
+        // Navbar Search Functionality
+        let searchTimeout;
+        let selectedResultIndex = -1;
+        const navSearchInput = document.getElementById('navSearchInput');
+        const navSearchResults = document.getElementById('navSearchResults');
+        
+        if (navSearchInput && navSearchResults) {
+            navSearchInput.addEventListener('input', function() {
+                const query = this.value.trim();
+                
+                clearTimeout(searchTimeout);
+                selectedResultIndex = -1; // Reset selection
+                
+                if (query.length < 2) {
+                    navSearchResults.classList.add('d-none');
+                    return;
+                }
+                
+                searchTimeout = setTimeout(() => {
+                    performNavSearch(query);
+                }, 300);
+            });
+            
+            // Keyboard navigation
+            navSearchInput.addEventListener('keydown', function(event) {
+                const resultItems = navSearchResults.querySelectorAll('.nav-search-result-item');
+                
+                switch(event.key) {
+                    case 'ArrowDown':
+                        event.preventDefault();
+                        if (resultItems.length > 0) {
+                            selectedResultIndex = Math.min(selectedResultIndex + 1, resultItems.length - 1);
+                            updateSelectedResult(resultItems);
+                        }
+                        break;
+                        
+                    case 'ArrowUp':
+                        event.preventDefault();
+                        if (resultItems.length > 0) {
+                            selectedResultIndex = Math.max(selectedResultIndex - 1, -1);
+                            updateSelectedResult(resultItems);
+                        }
+                        break;
+                        
+                    case 'Enter':
+                        event.preventDefault();
+                        if (selectedResultIndex >= 0 && resultItems[selectedResultIndex]) {
+                            resultItems[selectedResultIndex].click();
+                        } else if (this.value.trim()) {
+                            // If no item selected, go to search page
+                            window.location.href = `/search?q=${encodeURIComponent(this.value.trim())}`;
+                        }
+                        break;
+                        
+                    case 'Escape':
+                        navSearchResults.classList.add('d-none');
+                        selectedResultIndex = -1;
+                        this.blur();
+                        break;
+                }
+            });
+            
+            // Hide results when clicking outside
+            document.addEventListener('click', function(event) {
+                if (!navSearchInput.contains(event.target) && !navSearchResults.contains(event.target)) {
+                    navSearchResults.classList.add('d-none');
+                    selectedResultIndex = -1;
+                }
+            });
+            
+            // Show results when focusing on input with existing query
+            navSearchInput.addEventListener('focus', function() {
+                if (this.value.trim().length >= 2 && !navSearchResults.classList.contains('d-none')) {
+                    navSearchResults.classList.remove('d-none');
+                }
+            });
+        }
+        
+        function updateSelectedResult(resultItems) {
+            // Remove previous selection
+            resultItems.forEach(item => item.classList.remove('selected'));
+            
+            // Add selection to current item
+            if (selectedResultIndex >= 0 && resultItems[selectedResultIndex]) {
+                resultItems[selectedResultIndex].classList.add('selected');
+                
+                // Scroll into view if needed
+                resultItems[selectedResultIndex].scrollIntoView({ 
+                    block: 'nearest',
+                    behavior: 'smooth'
+                });
+            }
+        }
+        
+        function performNavSearch(query) {
+            navSearchResults.innerHTML = '<div class="nav-search-loading"><i class="fas fa-spinner fa-spin me-2"></i>Searching...</div>';
+            navSearchResults.classList.remove('d-none');
+            
+            console.log('Performing search for:', query); // Debug log
+            
+            // Add timeout handling
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
+            
+            fetch(`/api/search?q=${encodeURIComponent(query)}&limit=5`, {
+                signal: controller.signal
+            })
+                .then(response => {
+                    clearTimeout(timeoutId);
+                    console.log('Search response status:', response.status); // Debug log
+                    if (!response.ok) {
+                        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                    }
+                    return response.json();
+                })
+                .then(data => {
+                    console.log('Search response data:', data); // Debug log
+                    if (data.error) {
+                        throw new Error(data.error);
+                    }
+                    displayNavSearchResults(data);
+                })
+                .catch(error => {
+                    clearTimeout(timeoutId);
+                    console.error('Search error:', error);
+                    
+                    let errorMessage = 'Search temporarily unavailable';
+                    if (error.name === 'AbortError') {
+                        errorMessage = 'Search timed out - please try again';
+                    } else if (error.message) {
+                        errorMessage = error.message;
+                    }
+                    
+                    navSearchResults.innerHTML = `
+                        <div class="nav-search-no-results">
+                            <i class="fas fa-exclamation-triangle me-2"></i>
+                            ${errorMessage}
+                            <div class="mt-2">
+                                <small class="text-muted">Click to try full search page</small>
+                            </div>
+                        </div>`;
+                    
+                    // Make the error message clickable to go to search page
+                    navSearchResults.querySelector('.nav-search-no-results').addEventListener('click', () => {
+                        window.location.href = `/search?q=${encodeURIComponent(query)}`;
+                    });
+                });
+        }
+        
+        function displayNavSearchResults(results) {
+            selectedResultIndex = -1; // Reset selection when new results arrive
+            
+            if (!results || !results.data || results.data.length === 0) {
+                navSearchResults.innerHTML = `
+                    <div class="nav-search-no-results">
+                        <i class="fas fa-search me-2"></i>
+                        No anime found
+                    </div>`;
+                return;
+            }
+            
+            const html = results.data.map((anime, index) => {
+                const node = anime.node;
+                console.log('Search result node:', node); // Debug log
+                const title = node.title || 'Unknown Title';
+                const image = node.main_picture ? (node.main_picture.medium || node.main_picture.large) : null;
+                const year = node.start_date ? new Date(node.start_date).getFullYear() : 'Unknown';
+                
+                // Try different possible episode fields and handle different data types
+                let episodeCount = null;
+                if (node.num_episodes !== undefined && node.num_episodes !== null) {
+                    episodeCount = node.num_episodes;
+                } else if (node.episodes !== undefined && node.episodes !== null) {
+                    episodeCount = node.episodes;
+                }
+                
+                console.log('Episode count found:', episodeCount, 'Type:', typeof episodeCount); // Debug log
+                
+                let episodes = 'Unknown eps';
+                if (episodeCount !== null && episodeCount !== undefined) {
+                    if (episodeCount === 0) {
+                        episodes = 'Ongoing';
+                    } else if (episodeCount > 0) {
+                        episodes = `${episodeCount} eps`;
+                    }
+                } else {
+                    // Check media type for additional context
+                    const mediaType = node.media_type;
+                    if (mediaType === 'movie') {
+                        episodes = 'Movie';
+                    } else if (mediaType === 'ova') {
+                        episodes = 'OVA';
+                    } else if (mediaType === 'special') {
+                        episodes = 'Special';
+                    }
+                }
+                
+                const score = node.mean ? `★ ${node.mean}` : '';
+                
+                const imageHtml = image ? 
+                    `<img src="${image}" alt="${title}" class="nav-result-image" loading="lazy" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex'">
+                     <div class="nav-result-placeholder" style="display:none;"><i class="fas fa-tv"></i></div>` :
+                    `<div class="nav-result-placeholder"><i class="fas fa-tv"></i></div>`;
+                
+                return `
+                    <div class="nav-search-result-item" 
+                         data-index="${index}"
+                         onclick="selectAnime(${node.id}, '${title.replace(/'/g, "\\'")}')">
+                        ${imageHtml}
+                        <div class="nav-result-info">
+                            <div class="nav-result-title">${title}</div>
+                            <div class="nav-result-meta">
+                                <span>${year}</span>
+                                <span>•</span>
+                                <span>${episodes}</span>
+                                ${score ? `<span>•</span><span>${score}</span>` : ''}
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            
+            navSearchResults.innerHTML = html;
+            
+            // Add mouse hover support for keyboard navigation consistency
+            const resultItems = navSearchResults.querySelectorAll('.nav-search-result-item');
+            resultItems.forEach((item, index) => {
+                item.addEventListener('mouseenter', () => {
+                    selectedResultIndex = index;
+                    updateSelectedResult(resultItems);
+                });
+                
+                item.addEventListener('mouseleave', () => {
+                    selectedResultIndex = -1;
+                    updateSelectedResult(resultItems);
+                });
+            });
+        }
+        
+        function selectAnime(animeId, title) {
+            // Hide search results
+            navSearchResults.classList.add('d-none');
+            selectedResultIndex = -1;
+            
+            // Clear search input
+            navSearchInput.value = '';
+            
+            // Show anime details modal
+            showAnimeDetails(animeId);
+        }
+
+        // Anime Modal Functions
+        function showAnimeDetails(animeId) {
+            const modal = new bootstrap.Modal(document.getElementById('animeModal'));
+            const modalBody = document.getElementById('animeModalBody');
+            const modalFooter = document.getElementById('animeModalFooter');
+            const modalTitle = document.getElementById('animeModalLabel');
+            
+            // Show loading state
+            modalBody.innerHTML = `
+                <div class="text-center">
+                    <div class="spinner-border" role="status">
+                        <span class="visually-hidden">Loading...</span>
+                    </div>
+                    <p class="mt-2">Loading anime details...</p>
+                </div>
+            `;
+            modalFooter.innerHTML = '';
+            modalTitle.textContent = 'Loading...';
+            
+            modal.show();
+            
+            // Fetch anime details
+            fetch(`/api/anime/${animeId}`)
+                .then(response => response.json())
+                .then(data => {
+                    if (data.error) {
+                        throw new Error(data.error);
+                    }
+                    displayAnimeModal(data);
+                })
+                .catch(error => {
+                    modalBody.innerHTML = `
+                        <div class="alert alert-danger">
+                            <i class="fas fa-exclamation-triangle me-2"></i>
+                            Error loading anime details: ${error.message}
+                        </div>
+                    `;
+                });
+        }
+
+        function displayAnimeModal(anime) {
+            const modalBody = document.getElementById('animeModalBody');
+            const modalFooter = document.getElementById('animeModalFooter');
+            const modalTitle = document.getElementById('animeModalLabel');
+            
+            modalTitle.textContent = anime.title;
+            
+            const genres = anime.genres ? anime.genres.map(g => g.name).join(', ') : 'Unknown';
+            const studios = anime.studios ? anime.studios.map(s => s.name).join(', ') : 'Unknown';
+            const synopsis = anime.synopsis || 'No synopsis available.';
+            
+            modalBody.innerHTML = `
+                <div class="row">
+                    <div class="col-md-4">
+                        ${anime.main_picture ? 
+                            `<img src="${anime.main_picture.large || anime.main_picture.medium}" 
+                                 class="img-fluid rounded" alt="${anime.title}"
+                                 style="width: 100%; max-height: 400px; object-fit: cover;">` :
+                            `<div class="bg-light rounded d-flex align-items-center justify-content-center" 
+                                 style="height: 300px;">
+                                <i class="fas fa-tv fa-3x text-muted"></i>
+                             </div>`
+                        }
+                    </div>
+                    <div class="col-md-8">
+                        <h6 class="mb-3">${anime.title}</h6>
+                        
+                        <div class="mb-3">
+                            <div class="row">
+                                <div class="col-6">
+                                    <strong>Episodes:</strong> ${anime.num_episodes || 'Unknown'}
+                                </div>
+                                <div class="col-6">
+                                    <strong>Score:</strong> ${anime.mean ? `★ ${anime.mean}` : 'Not rated'}
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="mb-3">
+                            <div class="row">
+                                <div class="col-6">
+                                    <strong>Status:</strong> ${anime.status ? anime.status.replace(/_/g, ' ').toUpperCase() : 'Unknown'}
+                                </div>
+                                <div class="col-6">
+                                    <strong>Type:</strong> ${anime.media_type ? anime.media_type.toUpperCase() : 'Unknown'}
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="mb-3">
+                            <strong>Genres:</strong><br>
+                            <small class="text-muted">${genres}</small>
+                        </div>
+                        
+                        <div class="mb-3">
+                            <strong>Studios:</strong><br>
+                            <small class="text-muted">${studios}</small>
+                        </div>
+                        
+                        ${anime.start_date ? `
+                            <div class="mb-3">
+                                <strong>Aired:</strong> ${anime.start_date}${anime.end_date ? ` to ${anime.end_date}` : ''}
+                            </div>
+                        ` : ''}
+                    </div>
+                </div>
+                
+                <div class="row mt-3">
+                    <div class="col-12">
+                        <strong>Synopsis:</strong>
+                        <p class="mt-2 text-muted">${synopsis}</p>
+                    </div>
+                </div>
+            `;
+            
+            // Add footer with action buttons - dynamic status management
+            modalFooter.innerHTML = `
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                <div class="dropdown d-inline">
+                    <button class="btn btn-primary dropdown-toggle" type="button" id="statusDropdownButton" data-bs-toggle="dropdown" aria-expanded="false">
+                        <i class="fas fa-spinner fa-spin me-1"></i>Loading Status...
+                    </button>
+                    <ul class="dropdown-menu">
+                        <li><a class="dropdown-item" href="#" onclick="updateAnimeStatus(${anime.id}, 'plan_to_watch', 'Plan to Watch')">
+                            <i class="fas fa-clock me-2"></i>Plan to Watch
+                        </a></li>
+                        <li><a class="dropdown-item" href="#" onclick="updateAnimeStatus(${anime.id}, 'watching', 'Watching')">
+                            <i class="fas fa-play me-2"></i>Watching
+                        </a></li>
+                        <li><a class="dropdown-item" href="#" onclick="updateAnimeStatus(${anime.id}, 'completed', 'Completed')">
+                            <i class="fas fa-check me-2"></i>Completed
+                        </a></li>
+                        <li><a class="dropdown-item" href="#" onclick="updateAnimeStatus(${anime.id}, 'on_hold', 'On Hold')">
+                            <i class="fas fa-pause me-2"></i>On Hold
+                        </a></li>
+                        <li><a class="dropdown-item" href="#" onclick="updateAnimeStatus(${anime.id}, 'dropped', 'Dropped')">
+                            <i class="fas fa-times me-2"></i>Dropped
+                        </a></li>
+                        <li><hr class="dropdown-divider"></li>
+                        <li><a class="dropdown-item text-danger" href="#" onclick="updateAnimeStatus(${anime.id}, 'remove', 'Remove from List')">
+                            <i class="fas fa-trash me-2"></i>Remove from List
+                        </a></li>
+                    </ul>
+                </div>
+            `;
+            
+            // Store anime ID globally and load current status
+            window.animeModalId = anime.id;
+            loadCurrentStatus(anime.id);
+        }
+
+        function loadCurrentStatus(animeId) {
+            const statusButton = document.getElementById('statusDropdownButton');
+            
+            // Set loading state
+            statusButton.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Loading Status...';
+            statusButton.className = 'btn btn-primary dropdown-toggle';
+            
+            fetch(`/api/list-status/${animeId}`)
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error(`HTTP ${response.status}`);
+                    }
+                    return response.json();
+                })
+                .then(data => {
+                    if (data.in_list && data.status) {
+                        // Convert status to display format and get appropriate icon
+                        const statusDisplay = getStatusDisplay(data.status);
+                        statusButton.innerHTML = `${statusDisplay.icon}<span class="me-1"></span>${statusDisplay.name}`;
+                        statusButton.className = `btn ${statusDisplay.class} dropdown-toggle`;
+                    } else {
+                        // Not in list
+                        statusButton.innerHTML = '<i class="fas fa-plus me-1"></i>Add to List';
+                        statusButton.className = 'btn btn-outline-primary dropdown-toggle';
+                    }
+                })
+                .catch(error => {
+                    console.error('Error loading status:', error);
+                    statusButton.innerHTML = '<i class="fas fa-plus me-1"></i>Add to List';
+                    statusButton.className = 'btn btn-outline-primary dropdown-toggle';
+                });
+        }
+
+        function getStatusDisplay(status) {
+            const statusMap = {
+                'plan_to_watch': { name: 'Plan to Watch', icon: '<i class="fas fa-clock me-1"></i>', class: 'btn-info' },
+                'watching': { name: 'Watching', icon: '<i class="fas fa-play me-1"></i>', class: 'btn-success' },
+                'completed': { name: 'Completed', icon: '<i class="fas fa-check me-1"></i>', class: 'btn-primary' },
+                'on_hold': { name: 'On Hold', icon: '<i class="fas fa-pause me-1"></i>', class: 'btn-warning' },
+                'dropped': { name: 'Dropped', icon: '<i class="fas fa-times me-1"></i>', class: 'btn-danger' }
+            };
+            
+            return statusMap[status] || { name: 'Unknown', icon: '<i class="fas fa-question me-1"></i>', class: 'btn-secondary' };
+        }
+
+        function addToList(animeId, title) {
+            // Legacy function - now redirects to updateAnimeStatus
+            updateAnimeStatus(animeId, 'plan_to_watch', 'Plan to Watch');
+        }
+
+        function updateAnimeStatus(animeId, status, statusName) {
+            // Update anime status in user's list
+            console.log(`Updating anime ${animeId} to status: ${status}`);
+            
+            // Close dropdown
+            const dropdownToggle = document.querySelector('.dropdown-toggle');
+            if (dropdownToggle) {
+                const dropdown = bootstrap.Dropdown.getInstance(dropdownToggle);
+                if (dropdown) dropdown.hide();
+            }
+            
+            // Show loading in modal
+            const modalFooter = document.getElementById('animeModalFooter');
+            const originalFooter = modalFooter.innerHTML;
+            
+            modalFooter.innerHTML = `
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                <button type="button" class="btn btn-primary" disabled>
+                    <i class="fas fa-spinner fa-spin me-1"></i>Updating to ${statusName}...
+                </button>
+            `;
+            
+            // Determine which endpoint to use
+            const endpoint = status === 'remove' ? '/api/remove-from-list' : '/api/add-to-list';
+            const requestBody = status === 'remove' ? { anime_id: animeId } : { anime_id: animeId, status: status };
+            
+            // Make API call to update status
+            fetch(endpoint, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify(requestBody)
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    const actionText = status === 'remove' ? 'Removed from List' : `Updated to ${statusName}`;
+                    modalFooter.innerHTML = `
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                        <button type="button" class="btn btn-success" disabled>
+                            <i class="fas fa-check me-1"></i>${actionText}!
+                        </button>
+                    `;
+                    
+                    // Restore original footer and reload status after short delay
+                    setTimeout(() => {
+                        modalFooter.innerHTML = originalFooter;
+                        loadCurrentStatus(animeId);
+                        
+                        // Refresh dashboard data if function exists (prefer silent background refresh)
+                        if (typeof backgroundRefresh === 'function') {
+                            backgroundRefresh();
+                        } else if (typeof refreshDashboard === 'function') {
+                            refreshDashboard();
+                        }
+                    }, 1000);
+                } else if (data.error && data.error.includes('already')) {
+                    modalFooter.innerHTML = `
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                        <button type="button" class="btn btn-info" disabled>
+                            <i class="fas fa-info-circle me-1"></i>Already in ${statusName}
+                        </button>
+                    `;
+                    
+                    setTimeout(() => {
+                        modalFooter.innerHTML = originalFooter;
+                        loadCurrentStatus(animeId);
+                        
+                        // Refresh dashboard data if function exists
+                        if (typeof refreshDashboard === 'function') {
+                            refreshDashboard();
+                        }
+                    }, 2000);
+                } else {
+                    throw new Error(data.error || 'Failed to update status');
+                }
+            })
+            .catch(error => {
+                console.error('Error updating status:', error);
+                modalFooter.innerHTML = `
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                    <button type="button" class="btn btn-danger" disabled>
+                        <i class="fas fa-exclamation-triangle me-1"></i>Error: ${error.message}
+                    </button>
+                `;
+                
+                setTimeout(() => {
+                    modalFooter.innerHTML = originalFooter;
+                }, 3000);
+            });
+        }
+
+        function removeFromList(animeId, title) {
+            const btn = event.target;
+            
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin me-1"></i>Removing...';
+            btn.disabled = true;
+            
+            // Make API call to remove from list
+            fetch('/api/remove-from-list', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    anime_id: animeId
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    btn.innerHTML = '<i class="fas fa-check me-1"></i>Removed from List!';
+                    btn.className = 'btn btn-success';
+                    
+                    setTimeout(() => {
+                        const modal = bootstrap.Modal.getInstance(document.getElementById('animeModal'));
+                        modal.hide();
+                    }, 1500);
+                } else {
+                    throw new Error(data.error || 'Failed to remove from list');
+                }
+            })
+            .catch(error => {
+                btn.innerHTML = '<i class="fas fa-exclamation-triangle me-1"></i>Error';
+                btn.className = 'btn btn-danger';
+                console.error('Error removing from list:', error);
+            });
+        }
+
+        function checkListStatus(animeId) {
+            console.log(`Checking list status for anime ID: ${animeId}`);
+            const buttonContainer = document.getElementById('listActionButton');
+            
+            // Check if anime is in user's list
+            fetch(`/api/list-status/${animeId}`)
+                .then(response => {
+                    console.log(`API response status: ${response.status}`);
+                    if (!response.ok) {
+                        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                    }
+                    return response.json();
+                })
+                .then(data => {
+                    console.log('API response data:', data);
+                    
+                    if (data.in_list) {
+                        buttonContainer.innerHTML = `
+                            <button type="button" class="btn btn-warning" onclick="removeFromList(${animeId}, 'anime')">
+                                <i class="fas fa-minus me-1"></i>Remove from List
+                            </button>
+                            <small class="d-block mt-1 text-muted">Currently in: ${data.status ? data.status.replace(/_/g, ' ').toUpperCase() : 'UNKNOWN'}</small>
+                        `;
+                    } else {
+                        buttonContainer.innerHTML = `
+                            <button type="button" class="btn btn-primary" onclick="addToList(${animeId}, 'anime')">
+                                <i class="fas fa-plus me-1"></i>Add to Plan to Watch
+                            </button>
+                        `;
+                    }
+                })
+                .catch(error => {
+                    console.error('Error checking list status:', error);
+                    // Always provide a fallback button
+                    buttonContainer.innerHTML = `
+                        <button type="button" class="btn btn-primary" onclick="addToList(${animeId}, 'anime')">
+                            <i class="fas fa-plus me-1"></i>Add to Plan to Watch
+                        </button>
+                        <small class="d-block mt-1 text-warning">Could not check list status - ${error.message}</small>
+                    `;
+                });
+        }
+    </script>
+    
+    <!-- Random QTS Image -->
+    <div class="qts-image-container" id="qtsContainer" style="display: none;">
+        <img src="" alt="Random QTS" class="qts-image" id="qtsImage">
+    </div>
+
+    <script>
+        // QTS Image functionality
+        function loadRandomQts() {
+            const container = document.getElementById('qtsContainer');
+            const image = document.getElementById('qtsImage');
+            
+            fetch('/api/random-qts')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.image) {
+                        image.src = data.image;
+                        container.style.display = 'block';
+                    } else if (data.error) {
+                        console.log('No QTS images available:', data.error);
+                        container.style.display = 'none';
+                    }
+                })
+                .catch(error => {
+                    console.error('Error loading QTS image:', error);
+                    container.style.display = 'none';
+                });
+        }
+        
+        // Load a random QTS image when the page loads
+        document.addEventListener('DOMContentLoaded', function() {
+            loadRandomQts();
+        });
+    </script>
+    
+    {% block scripts %}{% endblock %}
+</body>
+</html>
