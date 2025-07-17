@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+
+{% block title %}TEST - {{ status_name }}{% endblock %}
+
+{% block content %}
+<div class="container">
+    <h1>🧪 ANIME LIST DEBUG TEST</h1>
+    
+    <div class="alert alert-info">
+        <h4>Debug Information:</h4>
+        <p><strong>Status:</strong> {{ status }}</p>
+        <p><strong>Status Name:</strong> {{ status_name }}</p>
+        <p><strong>anime_list exists:</strong> {{ anime_list is not none }}</p>
+        <p><strong>anime_list length:</strong> {{ anime_list|length }}</p>
+        <p><strong>anime_list type:</strong> {{ anime_list.__class__.__name__ if anime_list else 'None' }}</p>
+    </div>
+    
+    {% if anime_list %}
+        <div class="alert alert-success">
+            <h4>✅ anime_list EXISTS with {{ anime_list|length }} items</h4>
+        </div>
+        
+        {% if anime_list|length > 0 %}
+            <div class="alert alert-warning">
+                <h4>📝 First Item Debug:</h4>
+                <pre>{{ anime_list[0] }}</pre>
+            </div>
+            
+            <h3>Simple List Test:</h3>
+            <ul>
+                {% for anime in anime_list[:5] %}
+                    <li>
+                        <strong>{{ loop.index }}.</strong> 
+                        {% if anime.node %}
+                            {{ anime.node.title }} (ID: {{ anime.node.id }})
+                        {% else %}
+                            No node data
+                        {% endif %}
+                    </li>
+                {% endfor %}
+            </ul>
+            
+            <h3>Card Test (First 3 items):</h3>
+            <div class="row">
+                {% for anime in anime_list[:3] %}
+                    <div class="col-md-4 mb-4">
+                        <div class="card">
+                            <div class="card-body">
+                                <h5>{{ anime.node.title if anime.node else 'No title' }}</h5>
+                                <p>ID: {{ anime.node.id if anime.node else 'No ID' }}</p>
+                                {% if anime.node and anime.node.get('main_picture') %}
+                                    <img src="{{ anime.node.main_picture.medium }}" width="100" alt="{{ anime.node.title }}">
+                                {% else %}
+                                    <p>No image</p>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+                {% endfor %}
+            </div>
+        {% else %}
+            <div class="alert alert-warning">
+                <h4>⚠️ anime_list exists but is EMPTY</h4>
+            </div>
+        {% endif %}
+    {% else %}
+        <div class="alert alert-danger">
+            <h4>❌ anime_list is NULL/None</h4>
+        </div>
+    {% endif %}
+</div>
+{% endblock %}

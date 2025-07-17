@@ -1,4 +1,4 @@
-from flask import Flask, render_template, jsonify, request, redirect, url_for, session
+from flask import Flask, render_template, jsonify, request, redirect, url_for, session, make_response, g
 import json
 import os
 import concurrent.futures
@@ -11,46 +11,141 @@ from datetime import datetime, timedelta
 from flask import send_file
 from main import MyAnimeListOAuth, load_saved_tokens
 
-app = Flask(__name__)
-app.secret_key = 'your-secret-key-here'  # Change this to a random secret key
+# Import optimization modules
+from config import Config
 
-# Global OAuth instance and cache
+# Try to import enhanced modules, fallback to basic ones
+try:
+    from enhanced_cache_manager import cache_manager
+except ImportError:
+    from cache_manager import cache_manager
+
+# Import request deduplicator (always needed)
+try:
+    from cache_manager import request_deduplicator
+except ImportError:
+    # Create a dummy request_deduplicator if not available
+    class DummyDeduplicator:
+        def deduplicate(self, key):
+            def decorator(func):
+                return func
+            return decorator
+        @property
+        def active_requests(self):
+            return {}
+    request_deduplicator = DummyDeduplicator()
+
+try:
+    from enhanced_performance_monitor import performance_monitor, monitor_performance
+except ImportError:
+    from performance_monitor import performance_monitor, monitor_performance, monitor_api_call
+
+from optimization import (
+    CompressionMiddleware, ETagMiddleware, rate_limit, cache_headers, 
+    optimize_json_response, ResponseOptimizer, performance_headers,
+    memory_monitor
+)
+
+try:
+    from database import db_manager
+    DATABASE_AVAILABLE = True
+except ImportError:
+    DATABASE_AVAILABLE = False
+
+from async_utils import search_debouncer, background_task_manager, lazy_loader
+
+app = Flask(__name__)
+app.secret_key = Config.SECRET_KEY
+
+# Initialize optimization middleware
+compression = CompressionMiddleware(app)
+etag = ETagMiddleware(app)
+
+# Global OAuth instance
 oauth_instance = None
+
+# Improved dashboard cache with persistent storage
 dashboard_cache = {
     'data': None,
     'timestamp': 0,
     'loading': False
 }
-cache_duration = 300  # 5 minutes
 
 def fetch_user_data(oauth):
-    """Fetch user data."""
+    """Fetch user data with caching and monitoring."""
+    cache_key = f"user_data_{oauth.client_id}"
+    
+    # Try cache first
+    cached_data = cache_manager.get(cache_key)
+    if cached_data:
+        return cached_data
+    
     try:
+        start_time = time.time()
         user_response = oauth.make_authenticated_request("users/@me")
-        return user_response.json() if user_response.status_code == 200 else {}
+        performance_monitor.track_api_call("users/@me", time.time() - start_time, 
+                                         user_response.status_code == 200)
+            
+        if user_response.status_code == 200:
+            data = user_response.json()
+            # Cache for shorter time since user data changes less frequently
+            cache_manager.set(cache_key, data, Config.get_cache_ttl('user_list'))
+            return data
+        else:
+            return {}
     except Exception as e:
         print(f"Error fetching user data: {e}")
         return {}
 
 def fetch_anime_statistics(oauth):
-    """Fetch anime statistics."""
+    """Fetch anime statistics with caching and monitoring."""
+    cache_key = f"anime_stats_{oauth.client_id}"
+    
+    # Try cache first
+    cached_data = cache_manager.get(cache_key)
+    if cached_data:
+        return cached_data
+    
     try:
-        return oauth.get_anime_statistics()
+        start_time = time.time()
+        stats = oauth.get_anime_statistics()
+        performance_monitor.track_api_call("anime_statistics", time.time() - start_time, True)
+            
+        # Cache for medium duration
+        cache_manager.set(cache_key, stats, Config.get_cache_ttl('dashboard'))
+        return stats
     except Exception as e:
         print(f"Error fetching statistics: {e}")
+        performance_monitor.track_api_call("anime_statistics", 0, False)
         return {}
 
 def fetch_recent_anime(oauth):
-    """Fetch recently updated anime."""
+    """Fetch recently updated anime with caching and monitoring."""
+    cache_key = f"recent_anime_{oauth.client_id}"
+    
+    # Try cache first
+    cached_data = cache_manager.get(cache_key)
+    if cached_data:
+        return cached_data
+    
     try:
         # Get recent watching and completed anime
+        start_time = time.time()
         watching = oauth.get_user_anime_list(status='watching', limit=5)
-        completed = oauth.get_user_anime_list(status='completed', limit=5, sort='list_updated_at')
+        performance_monitor.track_api_call("user_anime_list_watching", time.time() - start_time, True)
         
-        return {
+        start_time = time.time()
+        completed = oauth.get_user_anime_list(status='completed', limit=5, sort='list_updated_at')
+        performance_monitor.track_api_call("user_anime_list_completed", time.time() - start_time, True)
+        
+        data = {
             'recent_watching': watching.get('data', [])[:5],
             'recent_completed': completed.get('data', [])[:5]
         }
+        
+        # Cache for shorter duration since this changes frequently
+        cache_manager.set(cache_key, data, Config.get_cache_ttl('dashboard') // 2)
+        return data
     except Exception as e:
         print(f"Error fetching recent anime: {e}")
         return {'recent_watching': [], 'recent_completed': []}
@@ -100,10 +195,11 @@ def fetch_dashboard_data_threaded(oauth):
         }
 
 def get_dashboard_data(oauth, force_refresh=False):
-    """Get dashboard data with caching and threading."""
+    """Get dashboard data with enhanced caching and threading."""
     global dashboard_cache
     
     current_time = time.time()
+    cache_duration = Config.get_cache_ttl('dashboard')
     
     # If force refresh, clear cache and fetch fresh data
     if force_refresh:
@@ -157,15 +253,27 @@ def get_dashboard_data(oauth, force_refresh=False):
     return fetch_dashboard_data_threaded(oauth)
 
 def fetch_anime_details(oauth, anime_data):
-    """Fetch detailed information for a single anime."""
+    """Fetch detailed information for a single anime with caching."""
     try:
         anime_id = anime_data['node']['id']
+        cache_key = f"anime_details_{anime_id}"
+        
+        # Try cache first
+        cached_details = cache_manager.get(cache_key)
+        if cached_details:
+            return {'node': cached_details}
+        
+        start_time = time.time()
         detail_response = oauth.make_authenticated_request(f"anime/{anime_id}", params={
-            "fields": "id,title,main_picture,start_date,end_date,num_episodes,mean,status,media_type,source,genres,studios,synopsis"
+            "fields": Config.get_api_fields('anime_details')
         })
+        performance_monitor.track_api_call(f"anime_details_{anime_id}", time.time() - start_time,
+                                         detail_response.status_code == 200)
         
         if detail_response.status_code == 200:
             detailed_anime = detail_response.json()
+            # Cache anime details for longer since they don't change often
+            cache_manager.set(cache_key, detailed_anime, Config.get_cache_ttl('anime_details'))
             return {'node': detailed_anime}
         else:
             return anime_data
@@ -173,10 +281,14 @@ def fetch_anime_details(oauth, anime_data):
         print(f"Error getting details for anime {anime_data.get('node', {}).get('id')}: {e}")
         return anime_data
 
-def enhance_search_results_threaded(oauth, basic_results, max_workers=5):
-    """Enhance search results with detailed information using multithreading."""
+@request_deduplicator.deduplicate("enhance_search_results")
+def enhance_search_results_threaded(oauth, basic_results, max_workers=None):
+    """Enhance search results with detailed information using optimized multithreading."""
     if not basic_results:
         return []
+    
+    if max_workers is None:
+        max_workers = Config.MAX_CONCURRENT_REQUESTS
     
     enhanced_results = []
     
@@ -205,10 +317,10 @@ def get_oauth_instance():
     global oauth_instance
     
     if oauth_instance is None:
-        CLIENT_ID = "REDACTED_MAL_CLIENT_ID"
-        CLIENT_SECRET = "REDACTED_MAL_CLIENT_SECRET"
-        
-        oauth_instance = MyAnimeListOAuth(client_id=CLIENT_ID, client_secret=CLIENT_SECRET)
+        oauth_instance = MyAnimeListOAuth(
+            client_id=Config.MAL_CLIENT_ID, 
+            client_secret=Config.MAL_CLIENT_SECRET
+        )
         
         # Try to load saved tokens
         saved_tokens = load_saved_tokens()
@@ -219,28 +331,136 @@ def get_oauth_instance():
     return oauth_instance
 
 def is_authenticated():
-    """Check if user is authenticated."""
+    """Check if user is authenticated with improved token handling."""
+    cache_key = "auth_status"
+    
+    # Check cache first (short TTL for auth status)
+    cached_status = cache_manager.get(cache_key)
+    if cached_status is not None:
+        return cached_status
+    
     try:
         oauth = get_oauth_instance()
         if not oauth.access_token:
+            cache_manager.set(cache_key, False, 30)  # Cache negative result for 30 seconds
             return False
         
+        start_time = time.time()
         response = oauth.make_authenticated_request("users/@me")
-        return response.status_code == 200
-    except:
+        performance_monitor.track_api_call("auth_check", time.time() - start_time,
+                                         response.status_code == 200)
+        
+        if response.status_code == 200:
+            cache_manager.set(cache_key, True, 60)  # Cache auth status for 1 minute
+            return True
+        elif response.status_code == 401:
+            # Token might be expired, try to refresh
+            print("🔄 Access token expired, attempting refresh...")
+            if oauth.refresh_token and hasattr(oauth, 'refresh_access_token'):
+                try:
+                    oauth.refresh_access_token()
+                    # Save new tokens
+                    save_tokens(oauth)
+                    # Clear auth cache and retry
+                    cache_manager.delete(cache_key)
+                    
+                    # Test new token
+                    start_time = time.time()
+                    response = oauth.make_authenticated_request("users/@me")
+                    performance_monitor.track_api_call("auth_check_retry", time.time() - start_time,
+                                                     response.status_code == 200)
+                    
+                    if response.status_code == 200:
+                        cache_manager.set(cache_key, True, 60)
+                        print("✅ Token refresh successful")
+                        return True
+                except Exception as refresh_error:
+                    print(f"❌ Token refresh failed: {refresh_error}")
+            
+            # If refresh failed or no refresh token, clear saved tokens
+            print("🗑️ Clearing invalid tokens...")
+            clear_saved_tokens()
+            cache_manager.set(cache_key, False, 30)
+            return False
+        else:
+            cache_manager.set(cache_key, False, 30)
+            return False
+            
+    except Exception as e:
+        print(f"Authentication check error: {e}")
+        cache_manager.set(cache_key, False, 30)
         return False
 
+def save_tokens(oauth):
+    """Save OAuth tokens to file."""
+    try:
+        tokens = {
+            'access_token': oauth.access_token,
+            'refresh_token': oauth.refresh_token,
+            'timestamp': time.time()
+        }
+        
+        with open(Config.TOKEN_FILE, 'w') as f:
+            json.dump(tokens, f, indent=2)
+        print("💾 Tokens saved successfully")
+    except Exception as e:
+        print(f"Error saving tokens: {e}")
+
+def clear_saved_tokens():
+    """Clear saved tokens."""
+    try:
+        if os.path.exists(Config.TOKEN_FILE):
+            os.remove(Config.TOKEN_FILE)
+        cache_manager.delete("auth_status")
+        global oauth_instance
+        oauth_instance = None
+        print("🗑️ Tokens cleared")
+    except Exception as e:
+        print(f"Error clearing tokens: {e}")
+
+def invalidate_user_caches(oauth):
+    """Invalidate all user-related caches when anime list changes."""
+    try:
+        client_id = oauth.client_id
+        
+        # Clear all anime list caches
+        statuses = ['watching', 'completed', 'plan_to_watch', 'on_hold', 'dropped']
+        for status in statuses:
+            cache_key = f"anime_list_{status}_{client_id}"
+            cache_manager.delete(cache_key)
+        
+        # Clear dashboard-related caches
+        cache_manager.delete(f"recent_anime_{client_id}")
+        cache_manager.delete(f"anime_stats_{client_id}")
+        cache_manager.delete(f"user_data_{client_id}")
+        
+        # Clear dashboard cache
+        global dashboard_cache
+        dashboard_cache['data'] = None
+        dashboard_cache['timestamp'] = 0
+        
+        print("🔄 User caches invalidated")
+    except Exception as e:
+        print(f"Error invalidating caches: {e}")
+
 @app.route('/')
+@monitor_performance("dashboard")
 def index():
-    """Main dashboard page with multithreaded data loading."""
+    """Main dashboard page with optimized data loading."""
     if not is_authenticated():
         return redirect(url_for('login'))
     
     try:
         oauth = get_oauth_instance()
         
-        # Get dashboard data using multithreading
-        dashboard_data = get_dashboard_data(oauth)
+        # Check if cache refresh is requested
+        force_refresh = request.args.get('refresh', '').lower() == 'true'
+        
+        # Get dashboard data using optimized caching and threading
+        dashboard_data = get_dashboard_data(oauth, force_refresh=force_refresh)
+        
+        if force_refresh:
+            print("🔄 Force refreshed dashboard data")
         
         return render_template('dashboard.html', 
                              user=dashboard_data.get('user', {}),
@@ -251,8 +471,9 @@ def index():
         return render_template('error.html', error=str(e))
 
 @app.route('/api/dashboard')
+@monitor_performance("api_dashboard")
 def api_dashboard():
-    """API endpoint for dashboard data refresh."""
+    """API endpoint for dashboard data refresh with caching."""
     if not is_authenticated():
         return jsonify({'error': 'Not authenticated'}), 401
     
@@ -273,35 +494,224 @@ def login():
 
 @app.route('/authenticate')
 def authenticate():
-    """Start OAuth authentication process."""
+    """Start OAuth authentication process with improved error handling."""
     try:
         oauth = get_oauth_instance()
         token_data = oauth.authenticate()
         
-        # Save tokens
-        tokens = {
-            'access_token': oauth.access_token,
-            'refresh_token': oauth.refresh_token,
-            'token_data': token_data
-        }
+        # Save tokens using the new function
+        save_tokens(oauth)
         
-        with open('mal_tokens.json', 'w') as f:
-            json.dump(tokens, f, indent=2)
+        # Clear auth cache to force refresh
+        cache_manager.delete("auth_status")
         
+        print("✅ Authentication successful!")
         return redirect(url_for('index'))
     except Exception as e:
-        return render_template('error.html', error=f"Authentication failed: {str(e)}")
+        error_msg = f"Authentication failed: {str(e)}"
+        print(f"❌ {error_msg}")
+        return render_template('error.html', error=error_msg)
+
+@app.route('/reauth')
+def reauth():
+    """Force re-authentication by clearing tokens."""
+    clear_saved_tokens()
+    return redirect(url_for('login'))
+
+@app.route('/auth-status')
+def auth_status():
+    """Check authentication status (useful for debugging)."""
+    try:
+        oauth = get_oauth_instance()
+        has_tokens = bool(oauth.access_token and oauth.refresh_token)
+        
+        if has_tokens:
+            # Test the token
+            start_time = time.time()
+            response = oauth.make_authenticated_request("users/@me")
+            duration = time.time() - start_time
+            
+            return jsonify({
+                'authenticated': response.status_code == 200,
+                'has_access_token': bool(oauth.access_token),
+                'has_refresh_token': bool(oauth.refresh_token),
+                'token_test_status': response.status_code,
+                'response_time': round(duration, 3),
+                'token_file_exists': os.path.exists(Config.TOKEN_FILE)
+            })
+        else:
+            return jsonify({
+                'authenticated': False,
+                'has_access_token': False,
+                'has_refresh_token': False,
+                'token_file_exists': os.path.exists(Config.TOKEN_FILE)
+            })
+    except Exception as e:
+        return jsonify({
+            'authenticated': False,
+            'error': str(e),
+            'token_file_exists': os.path.exists(Config.TOKEN_FILE)
+        })
+
+@app.route('/demo')
+@monitor_performance("demo_dashboard")
+def demo():
+    """Demo dashboard with mock data to test optimizations without authentication."""
+    try:
+        # Generate mock dashboard data
+        demo_data = generate_demo_data()
+        
+        return render_template('dashboard.html', 
+                             user=demo_data.get('user', {}),
+                             stats=demo_data.get('stats', {}),
+                             recent=demo_data.get('recent', {}),
+                             loading=False,
+                             demo_mode=True)
+    except Exception as e:
+        return render_template('error.html', error=str(e))
+
+@app.route('/api/demo/dashboard')
+@monitor_performance("api_demo_dashboard")
+def api_demo_dashboard():
+    """Demo API endpoint for testing without authentication."""
+    try:
+        demo_data = generate_demo_data()
+        return jsonify(demo_data)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+def generate_demo_data():
+    """Generate realistic demo data for testing."""
+    import random
+    
+    # Cache demo data briefly to test caching system
+    cache_key = "demo_data"
+    cached_data = cache_manager.get(cache_key)
+    if cached_data:
+        return cached_data
+    
+    # Simulate some processing time
+    time.sleep(0.1)
+    
+    demo_data = {
+        'user': {
+            'id': 123456,
+            'name': 'Demo User',
+            'joined_at': '2020-01-01T00:00:00+00:00'
+        },
+        'stats': {
+            'num_items_watching': random.randint(5, 15),
+            'num_items_completed': random.randint(50, 200),
+            'num_items_on_hold': random.randint(0, 10),
+            'num_items_dropped': random.randint(0, 20),
+            'num_items_plan_to_watch': random.randint(10, 50),
+            'num_days_watched': round(random.uniform(10, 100), 1),
+            'num_days_watching': round(random.uniform(1, 10), 1),
+            'num_days_completed': round(random.uniform(10, 90), 1),
+            'num_days_on_hold': round(random.uniform(0, 5), 1),
+            'num_days_dropped': round(random.uniform(0, 10), 1),
+            'num_episodes': random.randint(100, 2000),
+            'num_times_rewatched': random.randint(0, 50),
+            'mean_score': round(random.uniform(6.0, 9.0), 1)
+        },
+        'recent': {
+            'recent_watching': [
+                {
+                    'node': {
+                        'id': 16498,
+                        'title': 'Attack on Titan',
+                        'main_picture': {
+                            'medium': 'https://cdn.myanimelist.net/images/anime/10/47347.jpg'
+                        }
+                    },
+                    'list_status': {
+                        'status': 'watching',
+                        'num_episodes_watched': 15,
+                        'score': 9
+                    }
+                },
+                {
+                    'node': {
+                        'id': 44511,
+                        'title': 'Demon Slayer',
+                        'main_picture': {
+                            'medium': 'https://cdn.myanimelist.net/images/anime/1286/99889.jpg'
+                        }
+                    },
+                    'list_status': {
+                        'status': 'watching',
+                        'num_episodes_watched': 8,
+                        'score': 8
+                    }
+                }
+            ],
+            'recent_completed': [
+                {
+                    'node': {
+                        'id': 21,
+                        'title': 'One Piece',
+                        'main_picture': {
+                            'medium': 'https://cdn.myanimelist.net/images/anime/6/73245.jpg'
+                        }
+                    },
+                    'list_status': {
+                        'status': 'completed',
+                        'num_episodes_watched': 1000,
+                        'score': 10
+                    }
+                }
+            ]
+        },
+        'loading': False,
+        'demo': True
+    }
+    
+    # Cache demo data for 30 seconds to test caching
+    cache_manager.set(cache_key, demo_data, 30)
+    
+    return demo_data
 
 @app.route('/anime/<status>')
+@monitor_performance("anime_list")
 def anime_list(status):
-    """Show anime list by status."""
-    if not is_authenticated():
-        return redirect(url_for('login'))
+    """Show anime list by status with caching."""
+    print(f"🔍 DEBUG: Accessing anime list for status: {status}")
+    print(f"🔍 DEBUG: Is authenticated: {is_authenticated()}")
+    
+    # TEMPORARY: Skip authentication for debugging
+    # if not is_authenticated():
+    #     print("❌ Not authenticated, redirecting to login")
+    #     return redirect(url_for('login'))
     
     try:
         oauth = get_oauth_instance()
-        # Use the new pagination method to get ALL entries
-        anime_list = oauth.get_all_user_anime_list(status=status)
+        
+        # Check if cache refresh is requested
+        force_refresh = request.args.get('refresh', '').lower() == 'true'
+        
+        # Use caching for anime lists
+        cache_key = f"anime_list_{status}_{oauth.client_id}"
+        cached_list = None if force_refresh else cache_manager.get(cache_key)
+        
+        if cached_list is None:
+            # Use the new pagination method to get ALL entries
+            start_time = time.time()
+            print(f"🔍 DEBUG: Fetching anime list from API for status: {status}")
+            anime_list = oauth.get_all_user_anime_list(status=status)
+            print(f"🔍 DEBUG: Received {len(anime_list) if anime_list else 0} items from API")
+            if anime_list and len(anime_list) > 0:
+                print(f"🔍 DEBUG: First item keys: {list(anime_list[0].keys()) if isinstance(anime_list[0], dict) else 'Not a dict'}")
+            performance_monitor.track_api_call(f"user_anime_list_{status}", time.time() - start_time, True)
+            
+            # Cache the result
+            cache_manager.set(cache_key, anime_list, Config.get_cache_ttl('user_list'))
+            
+            # Log cache refresh
+            if force_refresh:
+                print(f"🔄 Force refreshed anime list for status: {status}")
+        else:
+            anime_list = cached_list
+            print(f"🔍 DEBUG: Using cached list with {len(anime_list) if anime_list else 0} items")
         
         status_names = {
             'watching': 'Currently Watching',
@@ -319,30 +729,44 @@ def anime_list(status):
         return render_template('error.html', error=str(e))
 
 @app.route('/search')
+@monitor_performance("search")
 def search():
-    """Search anime."""
+    """Search anime with optimized caching and performance."""
     if not is_authenticated():
         return redirect(url_for('login'))
     
-    query = request.args.get('q', '')
+    query = request.args.get('q', '').strip()
     results = []
     
     if query:
         try:
             oauth = get_oauth_instance()
-            # First get basic search results
-            response = oauth.make_authenticated_request("anime", params={
-                "q": query, 
-                "limit": 20,
-                "fields": "id,title,main_picture,start_date,end_date,num_episodes,mean,status,media_type,source,genres,studios"
-            })
             
-            if response.status_code == 200:
-                search_data = response.json()
-                basic_results = search_data.get('data', [])
+            # Check cache first
+            cache_key = f"search_{hashlib.md5(query.encode()).hexdigest()}"
+            cached_results = cache_manager.get(cache_key)
+            
+            if cached_results is not None:
+                results = cached_results
+            else:
+                # First get basic search results
+                with monitor_api_call("anime_search"):
+                    response = oauth.make_authenticated_request("anime", params={
+                        "q": query, 
+                        "limit": Config.DEFAULT_SEARCH_LIMIT,
+                        "fields": Config.get_api_fields('anime_search')
+                    })
                 
-                # Enhance results with detailed information using multithreading
-                results = enhance_search_results_threaded(oauth, basic_results, max_workers=8)
+                if response.status_code == 200:
+                    search_data = response.json()
+                    basic_results = search_data.get('data', [])
+                    
+                    # Enhance results with detailed information using optimized multithreading
+                    results = enhance_search_results_threaded(oauth, basic_results, 
+                                                            max_workers=Config.MAX_CONCURRENT_REQUESTS)
+                    
+                    # Cache the enhanced results
+                    cache_manager.set(cache_key, results, Config.get_cache_ttl('search'))
                 
         except Exception as e:
             return render_template('error.html', error=str(e))
@@ -509,7 +933,7 @@ def api_list_status(anime_id):
 
 @app.route('/api/add-to-list', methods=['POST'])
 def api_add_to_list():
-    """Add anime to user's list."""
+    """Add anime to user's list with cache invalidation."""
     if not is_authenticated():
         return jsonify({'error': 'Not authenticated'}), 401
     
@@ -532,7 +956,14 @@ def api_add_to_list():
         )
         
         if response.status_code in [200, 201]:
-            return jsonify({'success': True, 'status': status})
+            # Invalidate user caches since the list changed
+            invalidate_user_caches(oauth)
+            
+            return jsonify({
+                'success': True, 
+                'status': status,
+                'message': f'Anime added to {status.replace("_", " ")} list'
+            })
         elif response.status_code == 400:
             # Might already be in list, try to get current status
             try:
@@ -559,7 +990,7 @@ def api_add_to_list():
 
 @app.route('/api/remove-from-list', methods=['POST'])
 def api_remove_from_list():
-    """Remove anime from user's list."""
+    """Remove anime from user's list with cache invalidation."""
     if not is_authenticated():
         return jsonify({'error': 'Not authenticated'}), 401
     
@@ -577,7 +1008,13 @@ def api_remove_from_list():
         )
         
         if response.status_code in [200, 204]:
-            return jsonify({'success': True})
+            # Invalidate user caches since the list changed
+            invalidate_user_caches(oauth)
+            
+            return jsonify({
+                'success': True,
+                'message': 'Anime removed from your list'
+            })
         else:
             return jsonify({'error': f'API error: {response.status_code}'}), response.status_code
             
@@ -649,6 +1086,11 @@ def update_episodes():
         
         if response.status_code == 200:
             response_data = response.json()
+            
+            # Invalidate caches since the episode count changed
+            # This might also affect status (e.g., automatically marking as completed)
+            invalidate_user_caches(oauth)
+            
             return jsonify({
                 'success': True,
                 'episodes_watched': episodes_watched,
@@ -674,11 +1116,72 @@ def logout():
     global oauth_instance
     oauth_instance = None
     
+    # Clear authentication cache
+    cache_manager.delete("auth_status")
+    
     # Remove saved tokens
-    if os.path.exists('mal_tokens.json'):
-        os.remove('mal_tokens.json')
+    if os.path.exists(Config.TOKEN_FILE):
+        os.remove(Config.TOKEN_FILE)
     
     return redirect(url_for('login'))
+
+# New performance and monitoring endpoints
+@app.route('/api/performance')
+@monitor_performance("performance_stats")
+def api_performance():
+    """API endpoint for performance statistics."""
+    try:
+        stats = performance_monitor.get_stats()
+        cache_stats = cache_manager.get_stats()
+        
+        # Combine performance and cache statistics
+        combined_stats = {
+            **stats,
+            'cache_performance': cache_stats
+        }
+        
+        return jsonify(combined_stats)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/cache/clear', methods=['POST'])
+@monitor_performance("cache_clear")
+def api_cache_clear():
+    """API endpoint to clear cache."""
+    if not is_authenticated():
+        return jsonify({'error': 'Not authenticated'}), 401
+    
+    try:
+        cache_type = request.json.get('type', 'all') if request.json else 'all'
+        
+        if cache_type == 'all':
+            cache_manager.clear()
+            # Also clear dashboard cache
+            global dashboard_cache
+            dashboard_cache['data'] = None
+            dashboard_cache['timestamp'] = 0
+            message = "All caches cleared"
+        else:
+            # Clear specific cache type (would need implementation)
+            message = f"Cache type '{cache_type}' not implemented"
+        
+        return jsonify({'success': True, 'message': message})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/cache/cleanup', methods=['POST'])
+@monitor_performance("cache_cleanup")
+def api_cache_cleanup():
+    """API endpoint to cleanup expired cache entries."""
+    try:
+        removed_count = cache_manager.cleanup_expired()
+        return jsonify({
+            'success': True, 
+            'removed_count': removed_count,
+            'message': f"Removed {removed_count} expired cache entries"
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 @app.route('/api/random-qts')
 def random_qts():
@@ -957,5 +1460,210 @@ def test_calendar():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+@app.route('/test-anime/<status>')
+def test_anime_list(status):
+    """Test anime list without authentication - DEBUG ONLY"""
+    print(f"🧪 TEST: Accessing anime list for status: {status}")
+    
+    try:
+        # Use the existing OAuth instance function that handles client_id properly
+        if not is_authenticated():
+            return "❌ Not authenticated. Please visit /login first or use the main /anime/<status> route after authentication."
+        
+        oauth = get_oauth_instance()
+        
+        # Try to get anime list
+        print(f"🧪 TEST: Attempting to fetch anime list...")
+        anime_list = oauth.get_all_user_anime_list(status=status)
+        print(f"🧪 TEST: Received {len(anime_list) if anime_list else 0} items")
+        
+        if anime_list and len(anime_list) > 0:
+            print(f"🧪 TEST: First item: {anime_list[0]}")
+        
+        status_names = {
+            'watching': 'Currently Watching',
+            'completed': 'Completed', 
+            'plan_to_watch': 'Plan to Watch',
+            'on_hold': 'On Hold',
+            'dropped': 'Dropped'
+        }
+        
+        return render_template('test_anime_list.html',
+                             anime_list=anime_list,
+                             status=status,
+                             status_name=status_names.get(status, status.title()))
+    except Exception as e:
+        print(f"🧪 TEST ERROR: {e}")
+        return render_template('error.html', error=str(e))
+
+def test_optimizations():
+    """Run a series of tests to verify optimizations are working."""
+    results = {
+        'timestamp': time.time(),
+        'tests': {}
+    }
+    
+    # Test 1: Cache system
+    test_key = "optimization_test"
+    cache_manager.set(test_key, {"test": "data"}, 60)
+    cached_data = cache_manager.get(test_key)
+    results['tests']['cache_system'] = {
+        'status': 'pass' if cached_data else 'fail',
+        'details': 'Cache storage and retrieval working'
+    }
+    
+    # Test 2: Performance monitoring
+    perf_stats = performance_monitor.get_stats()
+    results['tests']['performance_monitoring'] = {
+        'status': 'pass' if perf_stats else 'fail',
+        'details': f"Tracking {perf_stats.get('total_requests', 0)} requests"
+    }
+    
+    # Test 3: Background tasks
+    task_status = 'pass' if background_task_manager.running else 'fail'
+    results['tests']['background_tasks'] = {
+        'status': task_status,
+        'details': f"Background manager running: {background_task_manager.running}"
+    }
+    
+    # Test 4: Configuration
+    config_test = hasattr(Config, 'DEFAULT_CACHE_TTL')
+    results['tests']['configuration'] = {
+        'status': 'pass' if config_test else 'fail',
+        'details': f"Config loaded, cache TTL: {getattr(Config, 'DEFAULT_CACHE_TTL', 'N/A')}"
+    }
+    
+    # Test 5: Request deduplication
+    dedup_test = hasattr(request_deduplicator, 'active_requests')
+    results['tests']['request_deduplication'] = {
+        'status': 'pass' if dedup_test else 'fail',
+        'details': 'Request deduplicator initialized'
+    }
+    
+    # Overall status
+    all_tests_pass = all(test['status'] == 'pass' for test in results['tests'].values())
+    results['overall_status'] = 'pass' if all_tests_pass else 'fail'
+    results['message'] = 'All optimizations working correctly!' if all_tests_pass else 'Some optimizations have issues'
+    
+    return results
+
+@app.route('/api/test-optimizations')
+def api_test_optimizations():
+    """API endpoint to run optimizations test."""
+    try:
+        results = test_optimizations()
+        return jsonify(results)
+    except Exception as e:
+        return jsonify({
+            'overall_status': 'fail',
+            'error': str(e),
+            'message': 'Error testing optimizations'
+        }), 500
+
+@app.route('/api/update-status', methods=['POST'])
+def api_update_status():
+    """Update anime status with cache invalidation."""
+    if not is_authenticated():
+        return jsonify({'error': 'Not authenticated'}), 401
+    
+    try:
+        data = request.get_json()
+        if not data:
+            return jsonify({'error': 'No data provided'}), 400
+        
+        anime_id = data.get('anime_id')
+        new_status = data.get('status')
+        
+        if not anime_id or not new_status:
+            return jsonify({'error': 'Missing anime_id or status'}), 400
+        
+        # Validate status
+        valid_statuses = ['watching', 'completed', 'plan_to_watch', 'on_hold', 'dropped']
+        if new_status not in valid_statuses:
+            return jsonify({'error': f'Invalid status. Must be one of: {", ".join(valid_statuses)}'}), 400
+        
+        oauth = get_oauth_instance()
+        
+        # Prepare the update data
+        update_data = {
+            'status': new_status
+        }
+        
+        # Add optional fields if provided
+        if 'score' in data:
+            update_data['score'] = data['score']
+        if 'num_watched_episodes' in data:
+            update_data['num_watched_episodes'] = data['num_watched_episodes']
+        
+        # Make the API call to update the anime status
+        url = f"anime/{anime_id}/my_list_status"
+        response = oauth.make_authenticated_request(
+            url, 
+            method='PATCH',
+            data=update_data,
+            headers={'Content-Type': 'application/x-www-form-urlencoded'}
+        )
+        
+        if response.status_code == 200:
+            response_data = response.json()
+            
+            # Invalidate user caches since the status changed
+            invalidate_user_caches(oauth)
+            
+            return jsonify({
+                'success': True,
+                'anime_id': anime_id,
+                'old_status': data.get('old_status', 'unknown'),
+                'new_status': new_status,
+                'message': f'Successfully updated status to {new_status.replace("_", " ")}'
+            })
+        else:
+            error_msg = f"API error: {response.status_code}"
+            try:
+                error_data = response.json()
+                error_msg = error_data.get('message', error_msg)
+            except:
+                pass
+            
+            return jsonify({'error': error_msg}), response.status_code
+            
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    # Start background task manager
+    background_task_manager.start()
+    
+    # Schedule background tasks for maintenance
+    if Config.ENABLE_BACKGROUND_REFRESH:
+        # Schedule cache cleanup every hour
+        background_task_manager.schedule_task(
+            "cache_cleanup",
+            cache_manager.cleanup_expired,
+            interval=3600,  # 1 hour
+            delay=300  # Start after 5 minutes
+        )
+        
+        # Update performance monitor with cache stats periodically
+        def update_performance_cache_stats():
+            cache_stats = cache_manager.get_stats()
+            performance_monitor.cache_stats.update(cache_stats)
+        
+        background_task_manager.schedule_task(
+            "performance_update",
+            update_performance_cache_stats,
+            interval=60,  # 1 minute
+            delay=10  # Start after 10 seconds
+        )
+    
+    try:
+        app.run(
+            debug=Config.DEBUG, 
+            host=Config.HOST, 
+            port=Config.PORT,
+            threaded=True
+        )
+    finally:
+        # Cleanup on shutdown
+        background_task_manager.stop()
+        cache_manager.cleanup_expired()

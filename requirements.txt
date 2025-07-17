@@ -1,2 +1,14 @@
 requests>=2.31.0
 flask>=2.3.0
+aiohttp>=3.8.0
+Pillow>=10.0.0
+
+# Database support
+psycopg2-binary>=2.9.0  # PostgreSQL adapter
+
+# Performance monitoring (optional)
+psutil>=5.9.0  # System and process utilities
+
+# Development dependencies (optional)
+pytest>=7.0.0
+pytest-flask>=1.2.0

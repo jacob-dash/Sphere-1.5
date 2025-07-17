@@ -4,10 +4,31 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}MyAnimeList Dashboard{% endblock %}</title>
+    
+    <!-- Preload critical resources -->
+    <link rel="preload" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" as="style">
+    <link rel="preload" href="{{ url_for('static', filename='css/style.css') }}" as="style">
+    <link rel="preload" href="{{ url_for('static', filename='js/virtual-scroll.js') }}" as="script">
+    
+    <!-- DNS prefetch for external resources -->
+    <link rel="dns-prefetch" href="//cdn.myanimelist.net">
+    <link rel="dns-prefetch" href="//api.myanimelist.net">
+    <link rel="dns-prefetch" href="//cdn.jsdelivr.net">
+    <link rel="dns-prefetch" href="//cdnjs.cloudflare.com">
+    
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <link href="{{ url_for('static', filename='css/style.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='css/performance.css') }}" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <!-- Critical CSS inline for faster first paint -->
+    <style>
+        .loading-skeleton{background:linear-gradient(90deg,#f0f0f0 25%,#e0e0e0 50%,#f0f0f0 75%);background-size:200% 100%;animation:loading-shimmer 1.5s infinite}
+        @keyframes loading-shimmer{0%{background-position:-200% 0}100%{background-position:200% 0}}
+        .anime-card{will-change:transform;transform:translateZ(0);backface-visibility:hidden}
+        .performance-indicator{position:fixed;top:60px;right:20px;z-index:1000;font-size:12px;opacity:0.8}
+    </style>
 </head>
 <body>
     <nav class="navbar navbar-expand-lg navbar-dark anime-navbar">
@@ -578,17 +599,16 @@
                 </button>
             `;
             
-            // Determine which endpoint to use
-            const endpoint = status === 'remove' ? '/api/remove-from-list' : '/api/add-to-list';
-            const requestBody = status === 'remove' ? { anime_id: animeId } : { anime_id: animeId, status: status };
-            
-            // Make API call to update status
-            fetch(endpoint, {
+            // Use the new unified update-status endpoint
+            fetch('/api/update-status', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify(requestBody)
+                body: JSON.stringify({
+                    anime_id: animeId,
+                    status: status
+                })
             })
             .then(response => response.json())
             .then(data => {
@@ -601,17 +621,18 @@
                         </button>
                     `;
                     
+                    // Show success toast
+                    showToast(actionText, 'success');
+                    
                     // Restore original footer and reload status after short delay
                     setTimeout(() => {
                         modalFooter.innerHTML = originalFooter;
                         loadCurrentStatus(animeId);
                         
-                        // Refresh dashboard data if function exists (prefer silent background refresh)
-                        if (typeof backgroundRefresh === 'function') {
-                            backgroundRefresh();
-                        } else if (typeof refreshDashboard === 'function') {
-                            refreshDashboard();
-                        }
+                        // Refresh dashboard after successful update
+                        setTimeout(() => {
+                            window.location.reload();
+                        }, 1500);
                     }, 1000);
                 } else if (data.error && data.error.includes('already')) {
                     modalFooter.innerHTML = `
@@ -621,14 +642,11 @@
                         </button>
                     `;
                     
+                    showToast(`Already in ${statusName}`, 'info');
+                    
                     setTimeout(() => {
                         modalFooter.innerHTML = originalFooter;
                         loadCurrentStatus(animeId);
-                        
-                        // Refresh dashboard data if function exists
-                        if (typeof refreshDashboard === 'function') {
-                            refreshDashboard();
-                        }
                     }, 2000);
                 } else {
                     throw new Error(data.error || 'Failed to update status');
@@ -642,6 +660,8 @@
                         <i class="fas fa-exclamation-triangle me-1"></i>Error: ${error.message}
                     </button>
                 `;
+                
+                showToast(`Error: ${error.message}`, 'error');
                 
                 setTimeout(() => {
                     modalFooter.innerHTML = originalFooter;
@@ -761,6 +781,142 @@
         // Load a random QTS image when the page loads
         document.addEventListener('DOMContentLoaded', function() {
             loadRandomQts();
+        });
+        
+        // Auto-refresh functionality for status updates
+        window.refreshAfterUpdate = function(message = 'Update successful!') {
+            // Show success message
+            if (typeof showToast === 'function') {
+                showToast(message, 'success');
+            } else {
+                alert(message);
+            }
+            
+            // Set a flag to indicate cache should be refreshed
+            sessionStorage.setItem('anime_list_needs_refresh', 'true');
+            sessionStorage.setItem('dashboard_needs_refresh', 'true');
+            
+            // Refresh the current page after a short delay
+            setTimeout(() => {
+                const currentPath = window.location.pathname;
+                
+                // If we're on an anime list page, add refresh parameter
+                if (currentPath.includes('/anime/')) {
+                    const currentUrl = new URL(window.location);
+                    currentUrl.searchParams.set('refresh', 'true');
+                    window.location.href = currentUrl.toString();
+                } else {
+                    // For other pages, just reload
+                    window.location.reload();
+                }
+            }, 1500);
+        };
+        
+        // Check if lists need refresh on page load
+        document.addEventListener('DOMContentLoaded', function() {
+            const needsRefresh = sessionStorage.getItem('anime_list_needs_refresh');
+            const currentPath = window.location.pathname;
+            
+            if (needsRefresh === 'true' && currentPath.includes('/anime/')) {
+                // Clear the flag
+                sessionStorage.removeItem('anime_list_needs_refresh');
+                
+                // If we're not already refreshing, add refresh parameter
+                const currentUrl = new URL(window.location);
+                if (!currentUrl.searchParams.has('refresh')) {
+                    currentUrl.searchParams.set('refresh', 'true');
+                    window.location.replace(currentUrl.toString());
+                }
+            }
+            
+            // Clear refresh flags after successful page load
+            setTimeout(() => {
+                sessionStorage.removeItem('anime_list_needs_refresh');
+                sessionStorage.removeItem('dashboard_needs_refresh');
+            }, 2000);
+        });
+        
+        // Toast notification function
+        window.showToast = function(message, type = 'info') {
+            // Remove existing toasts
+            const existingToasts = document.querySelectorAll('.status-toast');
+            existingToasts.forEach(toast => toast.remove());
+            
+            // Create toast element
+            const toast = document.createElement('div');
+            toast.className = `status-toast alert alert-${type === 'success' ? 'success' : type === 'error' ? 'danger' : 'info'} position-fixed`;
+            toast.style.cssText = `
+                top: 20px;
+                right: 20px;
+                z-index: 9999;
+                min-width: 300px;
+                opacity: 0;
+                transform: translateX(100%);
+                transition: all 0.3s ease;
+            `;
+            toast.innerHTML = `
+                <i class="fas fa-${type === 'success' ? 'check-circle' : type === 'error' ? 'exclamation-triangle' : 'info-circle'} me-2"></i>
+                ${message}
+                <button type="button" class="btn-close ms-2" aria-label="Close" onclick="this.parentElement.remove()"></button>
+            `;
+            
+            document.body.appendChild(toast);
+            
+            // Animate in
+            setTimeout(() => {
+                toast.style.opacity = '1';
+                toast.style.transform = 'translateX(0)';
+            }, 100);
+            
+            // Auto remove after 5 seconds
+            setTimeout(() => {
+                if (toast.parentElement) {
+                    toast.style.opacity = '0';
+                    toast.style.transform = 'translateX(100%)';
+                    setTimeout(() => toast.remove(), 300);
+                }
+            }, 5000);
+        };
+    </script>
+    
+    <!-- Performance monitoring -->
+    <script src="{{ url_for('static', filename='js/virtual-scroll.js') }}"></script>
+    <script>
+        // Initialize performance monitoring
+        if (typeof PerformanceMonitor !== 'undefined') {
+            const perfMonitor = new PerformanceMonitor();
+            perfMonitor.startMonitoring();
+            
+            // Add performance indicator
+            const indicator = document.createElement('div');
+            indicator.className = 'performance-indicator badge bg-info';
+            indicator.innerHTML = '<i class="fas fa-tachometer-alt me-1"></i>Performance';
+            document.body.appendChild(indicator);
+            
+            // Update performance indicator
+            setInterval(() => {
+                const metrics = perfMonitor.getMetrics();
+                if (metrics.memory && metrics.memory.usedJSHeapSize) {
+                    const memoryMB = (metrics.memory.usedJSHeapSize / 1024 / 1024).toFixed(1);
+                    indicator.innerHTML = `<i class="fas fa-tachometer-alt me-1"></i>${memoryMB}MB`;
+                }
+            }, 5000);
+        }
+        
+        // Initialize virtual scrolling for anime lists
+        document.addEventListener('DOMContentLoaded', function() {
+            const animeList = document.querySelector('.anime-list, .anime-grid');
+            if (animeList && typeof VirtualScrollManager !== 'undefined') {
+                new VirtualScrollManager(animeList, {
+                    itemHeight: 120,
+                    threshold: 50
+                });
+            }
+            
+            // Initialize lazy loading for images
+            if (typeof LazyImageLoader !== 'undefined') {
+                new LazyImageLoader();
+            }
         });
     </script>
     

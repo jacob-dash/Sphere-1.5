@@ -2,6 +2,49 @@
 
 {% block title %}{{ status_name }} - MyAnimeList{% endblock %}
 
+{% block head %}
+<style>
+/* Lazy loading optimizations */
+.lazy-load {
+    will-change: opacity;
+}
+
+.image-container {
+    background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
+}
+
+.loading-placeholder {
+    animation: pulse 1.5s ease-in-out infinite alternate;
+}
+
+@keyframes pulse {
+    from { opacity: 0.6; }
+    to { opacity: 1; }
+}
+
+/* Optimize rendering performance */
+.anime-card {
+    contain: layout style paint;
+}
+
+.card-img-top {
+    transform: translateZ(0); /* Force hardware acceleration */
+}
+
+/* Skeleton loading animation for better UX */
+.skeleton {
+    background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
+    background-size: 200% 100%;
+    animation: loading 1.5s infinite;
+}
+
+@keyframes loading {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+}
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="row">
     <div class="col-12">
@@ -19,21 +62,7 @@
             {% endif %}
             {{ status_name }}
             <span class="badge bg-secondary ms-2">{{ anime_list|length }} entries</span>
-            {% if anime_list|length >= 1000 %}
-                <span class="badge bg-info ms-1">
-                    <i class="fas fa-info-circle me-1"></i>Complete List (Paginated)
-                </span>
-            {% endif %}
         </h2>
-        
-        {% if anime_list|length > 1000 %}
-            <div class="alert alert-info mb-4">
-                <i class="fas fa-info-circle me-2"></i>
-                <strong>Large Collection Detected!</strong> 
-                You have {{ anime_list|length }} entries in this category. 
-                All entries have been loaded using pagination to overcome the 1000-item API limit.
-            </div>
-        {% endif %}
     </div>
 </div>
 
@@ -79,7 +108,24 @@
                  {% endif %}>
                 <div class="card h-100 anime-clickable" onclick="showAnimeDetails({{ anime.node.id }})" style="cursor: pointer;">
                     {% if anime.node.get('main_picture') and anime.node.main_picture.get('medium') %}
-                        <img src="{{ anime.node.main_picture.medium }}" class="card-img-top" alt="{{ anime.node.title }}" style="height: 280px; object-fit: cover; border-radius: 0.375rem 0.375rem 0 0;">
+                        <div class="image-container skeleton" style="height: 280px; background-color: #f8f9fa; border-radius: 0.375rem 0.375rem 0 0; position: relative; overflow: hidden;">
+                            <img data-src="{{ anime.node.main_picture.medium }}" 
+                                 class="card-img-top lazy-load" 
+                                 alt="{{ anime.node.title }}" 
+                                 loading="lazy"
+                                 style="height: 280px; object-fit: cover; border-radius: 0.375rem 0.375rem 0 0; opacity: 0; transition: opacity 0.3s ease-in-out; position: absolute; top: 0; left: 0; width: 100%;">
+                            <div class="loading-placeholder" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #6c757d; z-index: 1;">
+                                <i class="fas fa-image fa-2x"></i>
+                                <div style="font-size: 0.8rem; margin-top: 8px;">Loading...</div>
+                            </div>
+                        </div>
+                    {% else %}
+                        <div class="image-container" style="height: 280px; background-color: #f8f9fa; border-radius: 0.375rem 0.375rem 0 0; display: flex; align-items: center; justify-content: center;">
+                            <div style="text-align: center; color: #6c757d;">
+                                <i class="fas fa-image fa-2x"></i>
+                                <div style="font-size: 0.8rem; margin-top: 8px;">No Image</div>
+                            </div>
+                        </div>
                     {% endif %}
                     <div class="card-body p-3 d-flex flex-column">
                         <h6 class="card-title mb-2" style="font-size: 0.9rem; line-height: 1.2;">{{ anime.node.title }}</h6>
@@ -221,6 +267,76 @@
 {% endblock %}
 
 {% block scripts %}
+<!-- Lazy Loading Script -->
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    // Lazy loading functionality
+    const lazyImages = document.querySelectorAll('.lazy-load');
+    
+    // Create intersection observer for lazy loading
+    const imageObserver = new IntersectionObserver((entries, observer) => {
+        entries.forEach(entry => {
+            if (entry.isIntersecting) {
+                const img = entry.target;
+                const container = img.parentElement;
+                const placeholder = container.querySelector('.loading-placeholder');
+                
+                // Load the image
+                img.src = img.dataset.src;
+                
+                img.onload = function() {
+                    // Fade in the image and hide placeholder
+                    img.style.opacity = '1';
+                    container.classList.remove('skeleton');
+                    if (placeholder) {
+                        placeholder.style.display = 'none';
+                    }
+                    img.classList.remove('lazy-load');
+                    observer.unobserve(img);
+                };
+                
+                img.onerror = function() {
+                    // Show error state
+                    container.classList.remove('skeleton');
+                    if (placeholder) {
+                        placeholder.innerHTML = `
+                            <i class="fas fa-exclamation-triangle fa-2x" style="color: #dc3545;"></i>
+                            <div style="font-size: 0.8rem; margin-top: 8px;">Failed to load</div>
+                        `;
+                    }
+                    img.classList.remove('lazy-load');
+                    observer.unobserve(img);
+                };
+            }
+        });
+    }, {
+        root: null,
+        rootMargin: '100px', // Start loading 100px before the image enters viewport
+        threshold: 0.1
+    });
+    
+    // Observe all lazy images
+    lazyImages.forEach(img => {
+        imageObserver.observe(img);
+    });
+    
+    // Fallback for browsers that don't support IntersectionObserver
+    if (!window.IntersectionObserver) {
+        lazyImages.forEach(img => {
+            const container = img.parentElement;
+            const placeholder = container.querySelector('.loading-placeholder');
+            
+            img.src = img.dataset.src;
+            img.style.opacity = '1';
+            container.classList.remove('skeleton');
+            if (placeholder) {
+                placeholder.style.display = 'none';
+            }
+        });
+    }
+});
+</script>
+
 {% if anime_list|length > 20 %}
 <script>
 // Search and filter functionality for large lists
