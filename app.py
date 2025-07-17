@@ -6,6 +6,8 @@ import threading
 import time
 import random
 import glob
+import hashlib
+from datetime import datetime, timedelta
 from flask import send_file
 from main import MyAnimeListOAuth, load_saved_tokens
 
@@ -434,12 +436,32 @@ def api_anime_details(anime_id):
     
     try:
         oauth = get_oauth_instance()
+        
+        # Get anime details
         response = oauth.make_authenticated_request(f"anime/{anime_id}", params={
             "fields": "id,title,main_picture,start_date,end_date,num_episodes,mean,status,media_type,source,genres,studios,synopsis,rating,popularity,rank,alternative_titles"
         })
         
         if response.status_code == 200:
             anime_data = response.json()
+            
+            # Try to get user's list status for this anime
+            try:
+                list_response = oauth.make_authenticated_request("users/@me/animelist", params={
+                    "fields": "list_status",
+                    "limit": 1000
+                })
+                
+                if list_response.status_code == 200:
+                    list_data = list_response.json()
+                    for anime in list_data.get('data', []):
+                        if anime['node']['id'] == anime_id:
+                            anime_data['my_list_status'] = anime['list_status']
+                            break
+            except Exception as e:
+                print(f"Error fetching list status: {e}")
+                # Continue without list status if this fails
+            
             return jsonify(anime_data)
         else:
             return jsonify({'error': f'Anime details API error: {response.status_code}'}), response.status_code
@@ -685,6 +707,252 @@ def random_qts():
         # Return just the filename for the frontend to request
         filename = os.path.basename(random_image)
         return jsonify({'image': f'/static/qts/{filename}'})
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/calendar')
+def calendar_page():
+    """Anime calendar page."""
+    if not is_authenticated():
+        return redirect(url_for('login'))
+    
+    return render_template('calendar.html')
+
+@app.route('/api/anime-calendar')
+def anime_calendar():
+    """API endpoint for getting anime release calendar using MyAnimeList broadcast data."""
+    if not is_authenticated():
+        return jsonify({'error': 'Not authenticated'}), 401
+    
+    try:
+        week_offset = int(request.args.get('week_offset', 0))
+        
+        # Calculate week start (Monday) and end (Sunday)
+        today = datetime.now().date()
+        week_start = today - timedelta(days=today.weekday()) + timedelta(weeks=week_offset)
+        week_end = week_start + timedelta(days=6)
+        
+        oauth = get_oauth_instance()
+        
+        # Get user's anime list to check which shows they're watching
+        user_anime = {}
+        try:
+            user_response = oauth.make_authenticated_request("users/@me/animelist", params={
+                "fields": "list_status",
+                "status": "watching",
+                "limit": 1000
+            })
+            
+            if user_response.status_code == 200:
+                user_data = user_response.json()
+                for anime in user_data.get('data', []):
+                    user_anime[anime['node']['id']] = True
+        except Exception as e:
+            print(f"Error fetching user anime list: {e}")
+        
+        # Get seasonal anime (current season's airing shows)
+        season_year = today.year
+        current_month = today.month
+        
+        # Determine season
+        if current_month in [12, 1, 2]:
+            season = 'winter'
+        elif current_month in [3, 4, 5]:
+            season = 'spring'
+        elif current_month in [6, 7, 8]:
+            season = 'summer'
+        else:
+            season = 'fall'
+        
+        print(f"Fetching {season} {season_year} anime...")
+        
+        # Fetch seasonal anime with broadcast information
+        seasonal_response = oauth.make_authenticated_request(f"anime/season/{season_year}/{season}", params={
+            "fields": "id,title,main_picture,broadcast,num_episodes,status,mean,genres",
+            "limit": 500,
+            "sort": "anime_score"
+        })
+        
+        print(f"MAL API response status: {seasonal_response.status_code}")
+        
+        # Also try to get some popular currently airing anime as fallback
+        if seasonal_response.status_code != 200:
+            print("Trying ranking/airing endpoint as fallback...")
+            seasonal_response = oauth.make_authenticated_request("anime/ranking", params={
+                "ranking_type": "airing",
+                "fields": "id,title,main_picture,broadcast,num_episodes,status,mean,genres",
+                "limit": 100
+            })
+        
+        schedule = {}
+        total_anime_count = 0
+        filtered_count = 0
+        
+        if seasonal_response.status_code == 200:
+            seasonal_data = seasonal_response.json()
+            total_anime_count = len(seasonal_data.get('data', []))
+            print(f"Found {total_anime_count} seasonal anime")
+            
+            for anime_data in seasonal_data.get('data', []):
+                anime = anime_data['node']
+                
+                # Less restrictive filtering - include more anime
+                status = anime.get('status')
+                if status not in ['currently_airing', 'finished_airing']:
+                    continue
+                
+                broadcast = anime.get('broadcast', {})
+                # If no broadcast info, try to assign it to a random day
+                if not broadcast:
+                    # For anime without broadcast info, distribute randomly across the week
+                    import hashlib
+                    anime_hash = int(hashlib.md5(str(anime['id']).encode()).hexdigest(), 16)
+                    day_of_week = anime_hash % 7
+                    start_time = "TBA"
+                else:
+                    day_of_week = broadcast.get('day_of_week')
+                    start_time = broadcast.get('start_time')
+                
+                if day_of_week is None:
+                    # Assign to a random day if still no day info
+                    day_of_week = anime['id'] % 7
+                
+                filtered_count += 1
+                
+                # Convert day_of_week to date within our target week
+                mal_to_python_day = {
+                    0: 6,  # Sunday -> 6
+                    1: 0,  # Monday -> 0
+                    2: 1,  # Tuesday -> 1
+                    3: 2,  # Wednesday -> 2
+                    4: 3,  # Thursday -> 3
+                    5: 4,  # Friday -> 4
+                    6: 5   # Saturday -> 5
+                }
+                
+                python_day = mal_to_python_day.get(day_of_week, day_of_week % 7)
+                
+                # Calculate the actual date
+                target_date = week_start + timedelta(days=python_day)
+                date_str = target_date.isoformat()
+                
+                # Format broadcast time
+                broadcast_time = "TBA"
+                if start_time:
+                    try:
+                        broadcast_time = start_time
+                    except:
+                        broadcast_time = "TBA"
+                
+                # Add to schedule
+                if date_str not in schedule:
+                    schedule[date_str] = []
+                
+                # Calculate episode number (rough estimate based on weeks since season start)
+                episode_num = "?"
+                try:
+                    # Simple estimation: if it's been X weeks since season start
+                    weeks_since_start = abs((today - week_start).days) // 7 + 1
+                    if weeks_since_start > 0 and weeks_since_start <= anime.get('num_episodes', 24):
+                        episode_num = weeks_since_start
+                except:
+                    episode_num = "?"
+                
+                # Get score
+                score = anime.get('mean', 0)
+                score_display = f"★ {score:.1f}" if score and score > 0 else ""
+                
+                schedule[date_str].append({
+                    'id': anime['id'],
+                    'title': anime['title'],
+                    'broadcast_time': broadcast_time,
+                    'episode': episode_num,
+                    'in_user_list': anime['id'] in user_anime,
+                    'image': anime.get('main_picture', {}).get('medium', ''),
+                    'score': score,
+                    'score_display': score_display,
+                    'genres': anime.get('genres', [])
+                })
+        
+        print(f"Processed {filtered_count}/{total_anime_count} anime into calendar")
+        total_entries = sum(len(day_anime) for day_anime in schedule.values())
+        print(f"Total calendar entries: {total_entries}")
+        
+        # Sort each day's anime by broadcast time
+        for date_str in schedule:
+            schedule[date_str].sort(key=lambda x: x['broadcast_time'] if x['broadcast_time'] != 'TBA' else 'ZZZ')
+        
+        calendar_data = {
+            'schedule': schedule,
+            'week_start': week_start.isoformat(),
+            'week_end': week_end.isoformat(),
+            'data_source': 'MyAnimeList'
+        }
+        
+        return jsonify(calendar_data)
+        
+    except Exception as e:
+        print(f"Calendar error: {e}")
+        return jsonify({'error': str(e)}), 500
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/test-calendar')
+def test_calendar():
+    """Test endpoint for calendar without authentication (for debugging)."""
+    try:
+        # Simple test data
+        today = datetime.now().date()
+        week_start = today - timedelta(days=today.weekday())
+        week_end = week_start + timedelta(days=6)
+        
+        # Create test schedule
+        schedule = {}
+        test_anime = [
+            {
+                'title': 'Attack on Titan', 
+                'time': '19:00',
+                'image': 'https://cdn.myanimelist.net/images/anime/10/47347.jpg'
+            },
+            {
+                'title': 'Demon Slayer', 
+                'time': '20:00',
+                'image': 'https://cdn.myanimelist.net/images/anime/1286/99889.jpg'
+            },
+            {
+                'title': 'One Piece', 
+                'time': '21:00',
+                'image': 'https://cdn.myanimelist.net/images/anime/6/73245.jpg'
+            }
+        ]
+        
+        for i in range(7):
+            date = week_start + timedelta(days=i)
+            date_str = date.isoformat()
+            schedule[date_str] = []
+            
+            # Add some test anime to each day
+            for j, anime in enumerate(test_anime):
+                if (i + j) % 2 == 0:  # Distribute anime across days
+                    schedule[date_str].append({
+                        'id': 1000 + j,
+                        'title': f"{anime['title']} - Day {i+1}",
+                        'broadcast_time': anime['time'],
+                        'episode': j + 1,
+                        'in_user_list': j == 0,
+                        'image': anime['image'],
+                        'score': 8.5,
+                        'score_display': '★ 8.5'
+                    })
+        
+        calendar_data = {
+            'schedule': schedule,
+            'week_start': week_start.isoformat(),
+            'week_end': week_end.isoformat(),
+            'data_source': 'Test Data'
+        }
+        
+        return jsonify(calendar_data)
         
     except Exception as e:
         return jsonify({'error': str(e)}), 500

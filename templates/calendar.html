@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+
+{% block title %}Anime Calendar - MyAnimeList{% endblock %}
+
+{% block content %}
+<div class="container-fluid">
+    <div class="row">
+        <div class="col-12">
+            <div class="d-flex justify-content-between align-items-center mb-4">
+                <h2><i class="fas fa-calendar-alt me-2"></i>Anime Release Calendar</h2>
+                <div class="calendar-controls">
+                    <button class="btn btn-outline-primary" onclick="previousWeek()">
+                        <i class="fas fa-chevron-left me-1"></i>Previous Week
+                    </button>
+                    <span id="calendarWeekLabel" class="mx-3 fw-bold">This Week</span>
+                    <button class="btn btn-outline-primary" onclick="nextWeek()">
+                        Next Week<i class="fas fa-chevron-right ms-1"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+    
+    <div class="row">
+        <div class="col-12">
+            <div class="card" style="min-height: 70vh;">
+                <div class="card-body p-0">
+                    <div id="animeCalendar" class="anime-calendar" style="min-height: 70vh;">
+                        <div class="calendar-loading text-center py-5">
+                            <div class="spinner-border text-info" role="status">
+                                <span class="visually-hidden">Loading calendar...</span>
+                            </div>
+                            <p class="mt-3 text-muted">Loading anime schedule...</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let currentWeekOffset = 0;
+
+// Calendar Variables
+const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const dayShorts = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+// Calendar Functions
+function loadAnimeCalendar() {
+    const calendarContainer = document.getElementById('animeCalendar');
+    
+    // Show loading state
+    calendarContainer.innerHTML = `
+        <div class="calendar-loading text-center py-5">
+            <div class="spinner-border text-info" role="status">
+                <span class="visually-hidden">Loading calendar...</span>
+            </div>
+            <p class="mt-3 text-muted">Loading anime schedule...</p>
+        </div>
+    `;
+    
+    // Fetch calendar data
+    fetch(`/api/anime-calendar?week_offset=${currentWeekOffset}`)
+        .then(response => response.json())
+        .then(data => {
+            if (data.error) {
+                throw new Error(data.error);
+            }
+            renderCalendar(data);
+        })
+        .catch(error => {
+            console.error('Error loading calendar:', error);
+            calendarContainer.innerHTML = `
+                <div class="alert alert-warning m-4">
+                    <i class="fas fa-exclamation-triangle me-2"></i>
+                    Failed to load anime calendar: ${error.message}
+                    <br><small class="text-muted">Please make sure you're logged in and try again.</small>
+                </div>
+            `;
+        });
+}
+
+function renderCalendar(calendarData) {
+    const calendarContainer = document.getElementById('animeCalendar');
+    const weekLabel = document.getElementById('calendarWeekLabel');
+    
+    // Update week label
+    const startDate = new Date(calendarData.week_start);
+    const endDate = new Date(calendarData.week_end);
+    weekLabel.textContent = `${startDate.toLocaleDateString()} - ${endDate.toLocaleDateString()}`;
+    
+    // Create calendar grid
+    let calendarHTML = '<div class="calendar-grid row g-0">';
+    
+    for (let i = 0; i < 7; i++) {
+        const date = new Date(startDate);
+        date.setDate(startDate.getDate() + i);
+        const dateStr = date.toISOString().split('T')[0];
+        const dayAnime = calendarData.schedule[dateStr] || [];
+        
+        const isToday = date.toDateString() === new Date().toDateString();
+        
+        calendarHTML += `
+            <div class="col calendar-day ${isToday ? 'today' : ''}">
+                <div class="day-header">
+                    <div class="day-name">${dayShorts[i]}</div>
+                    <div class="day-date">${date.getDate()}</div>
+                </div>
+                <div class="day-content">
+        `;
+        
+        if (dayAnime.length === 0) {
+            calendarHTML += '<div class="no-anime text-muted">No releases</div>';
+        } else {
+            dayAnime.forEach(anime => {
+                const time = anime.broadcast_time || 'TBA';
+                const isWatching = anime.in_user_list || false;
+                const score = anime.score_display || (anime.score ? `★ ${(anime.score/10).toFixed(1)}` : '');
+                const episode = anime.episode || '?';
+                const image = anime.image || '';
+                
+                calendarHTML += `
+                    <div class="anime-entry ${isWatching ? 'watching' : ''}" 
+                         onclick="showAnimeDetails(${anime.id})">
+                        <div class="anime-entry-content">
+                            ${image ? `<img src="${image}" alt="${anime.title}" class="anime-calendar-image">` : ''}
+                            <div class="anime-info">
+                                <div class="anime-time">${time} ${score}</div>
+                                <div class="anime-title">${anime.title}</div>
+                                <div class="anime-episode">Episode ${episode}</div>
+                            </div>
+                        </div>
+                        ${isWatching ? '<div class="watching-indicator"><i class="fas fa-star"></i></div>' : ''}
+                    </div>
+                `;
+            });
+        }
+        
+        calendarHTML += `
+                </div>
+            </div>
+        `;
+    }
+    
+    calendarHTML += '</div>';
+    calendarContainer.innerHTML = calendarHTML;
+}
+
+function previousWeek() {
+    currentWeekOffset--;
+    loadAnimeCalendar();
+}
+
+function nextWeek() {
+    currentWeekOffset++;
+    loadAnimeCalendar();
+}
+
+// Initialize calendar when page loads
+document.addEventListener('DOMContentLoaded', function() {
+    loadAnimeCalendar();
+});
+</script>
+{% endblock %}

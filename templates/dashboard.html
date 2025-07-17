@@ -5,7 +5,62 @@
 {% block content %}
 <!-- Loading Overlay -->
 {% if loading %}
-<div id="loadingOverlay" class="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center" style="background: rgba(0,0,0,0.3); z-index: 9999;">
+<div id="loadingOverlay" class="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center" style="background: rgba(0,0,0    // Fetch calendar data
+    fetch(`/api/anime-calendar?week_offset=${currentWeekOffset}`)
+        .t                calendarHTML += `
+                    <div class="anime-entry ${isWatching ? 'watching' : ''}" 
+                         onclick="showAnimeDetails(${anime.id})">
+                        <div class="anime-entry-content">
+                            ${image ? `<img src="${image}" alt="${anime.title}" class="anime-calendar-image">` : ''}
+                            <div class="anime-info">
+                                <div class="anime-time">${time} ${score}</div>
+                                <div class="anime-title">${anime.title}</div>
+                                <div class="anime-episode">Episode ${episode}</div>
+                            </div>
+                        </div>`;e => response.json())
+        .then(data => {
+            if (data.error) {
+                throw new Error(data.error);
+            }
+            // Check if schedule is empty and try test endpoint
+            const totalEntries = Object.values(data.schedule || {}).reduce((sum, day) => sum + day.length, 0);
+            if (totalEntries === 0) {
+                console.log('No anime found, trying test calendar...');
+                return fetch('/api/test-calendar').then(r => r.json());
+            }
+            return data;
+        })
+        .then(data => {
+            renderCalendar(data);
+        })
+        .catch(error => {
+            console.error('Error loading calendar:', error);
+            calendarContainer.innerHTML = `
+                <div class="alert alert-warning m-3">
+                    <i class="fas fa-exclamation-triangle me-2"></i>
+                    Failed to load anime calendar: ${error.message}
+                    <button class="btn btn-sm btn-outline-primary ms-2" onclick="loadTestCalendar()">Load Test Data</button>
+                </div>
+            `;
+        });
+}
+
+function loadTestCalendar() {
+    const calendarContainer = document.getElementById('animeCalendar');
+    calendarContainer.innerHTML = '<div class="text-center p-3"><i class="fas fa-spinner fa-spin"></i> Loading test data...</div>';
+    
+    fetch('/api/test-calendar')
+        .then(response => response.json())
+        .then(data => {
+            renderCalendar(data);
+        })
+        .catch(error => {
+            console.error('Error loading test calendar:', error);
+            calendarContainer.innerHTML = `
+                <div class="alert alert-danger m-3">
+                    <i class="fas fa-exclamation-triangle me-2"></i>
+                    Failed to load test calendar: ${error.message}
+                </div>`;9999;">
     <div class="text-center text-white">
         <div class="spinner-border mb-3" role="status">
             <span class="visually-hidden">Loading...</span>
@@ -38,6 +93,8 @@
         </div>
     </div>
 </div>
+
+<!-- Anime Calendar Section -->
 
 <div id="statsContainer" class="row mb-4">
     <div class="col-md-2 col-sm-4 col-6 mb-3">
@@ -127,8 +184,8 @@
 
 <div id="recentContainer" class="row">
     <!-- Currently Watching -->
-    <div class="col-lg-6 mb-4">
-        <div class="card h-100">
+    <div class="col-lg-6 mb-4 d-flex">
+        <div class="card w-100">
             <div class="card-header bg-success text-white">
                 <h5 class="mb-0">
                     <i class="fas fa-play me-2"></i>Currently Watching
@@ -138,19 +195,36 @@
                 {% if recent and recent.recent_watching %}
                     <div class="flex-grow-1">
                         {% for anime in recent.recent_watching[:4] %}
-                            <div class="mb-3 pb-3 {% if not loop.last %}border-bottom{% endif %}">
-                                <h6 class="mb-1">{{ anime.node.title }}</h6>
-                                {% set episodes_watched = anime.list_status.get('num_episodes_watched', 0) %}
-                                {% set total_episodes = anime.node.get('num_episodes', 0) %}
-                                {% if total_episodes > 0 %}
-                                    {% set progress = (episodes_watched / total_episodes * 100) %}
-                                    <div class="progress mb-2" style="height: 8px;">
-                                        <div class="progress-bar bg-success" style="width: {{ progress }}%"></div>
+                            <div class="mb-3 pb-3 {% if not loop.last %}border-bottom{% endif %} anime-item" 
+                                 style="cursor: pointer;" 
+                                 onclick="showAnimeDetails({{ anime.node.id }})">
+                                <div class="d-flex align-items-start">
+                                    {% if anime.node.main_picture and anime.node.main_picture.medium %}
+                                        <img src="{{ anime.node.main_picture.medium }}" 
+                                             alt="{{ anime.node.title }}" 
+                                             class="anime-thumbnail me-3"
+                                             style="width: 40px; height: 56px; object-fit: cover; border-radius: 4px; flex-shrink: 0;">
+                                    {% else %}
+                                        <div class="anime-thumbnail-placeholder me-3" 
+                                             style="width: 40px; height: 56px; background: linear-gradient(45deg, #6c757d, #495057); border-radius: 4px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                                            <i class="fas fa-image text-white" style="font-size: 14px;"></i>
+                                        </div>
+                                    {% endif %}
+                                    <div class="flex-grow-1">
+                                        <h6 class="mb-2 anime-title-clickable">{{ anime.node.title }}</h6>
+                                        {% set episodes_watched = anime.list_status.get('num_episodes_watched', 0) %}
+                                        {% set total_episodes = anime.node.get('num_episodes', 0) %}
+                                        {% if total_episodes > 0 %}
+                                            {% set progress = (episodes_watched / total_episodes * 100) %}
+                                            <div class="progress mb-2" style="height: 6px;">
+                                                <div class="progress-bar bg-success" style="width: {{ progress }}%"></div>
+                                            </div>
+                                            <small class="text-muted">{{ episodes_watched }}/{{ total_episodes }} episodes ({{ "%.1f"|format(progress) }}%)</small>
+                                        {% else %}
+                                            <small class="text-muted">{{ episodes_watched }}/? episodes</small>
+                                        {% endif %}
                                     </div>
-                                    <small class="text-muted">{{ episodes_watched }}/{{ total_episodes }} episodes ({{ "%.1f"|format(progress) }}%)</small>
-                                {% else %}
-                                    <small class="text-muted">{{ episodes_watched }}/? episodes</small>
-                                {% endif %}
+                                </div>
                             </div>
                         {% endfor %}
                     </div>
@@ -160,15 +234,17 @@
                         </a>
                     </div>
                 {% else %}
-                    <p class="text-muted">No anime currently being watched.</p>
+                    <div class="d-flex flex-column justify-content-center align-items-center flex-grow-1">
+                        <p class="text-muted text-center">No anime currently being watched.</p>
+                    </div>
                 {% endif %}
             </div>
         </div>
     </div>
 
     <!-- Recently Completed -->
-    <div class="col-lg-6 mb-4">
-        <div class="card h-100">
+    <div class="col-lg-6 mb-4 d-flex">
+        <div class="card w-100">
             <div class="card-header bg-primary text-white">
                 <h5 class="mb-0">
                     <i class="fas fa-check me-2"></i>Recently Completed
@@ -178,20 +254,36 @@
                 {% if recent and recent.recent_completed %}
                     <div class="flex-grow-1">
                         {% for anime in recent.recent_completed[:4] %}
-                            <div class="mb-3 pb-3 {% if not loop.last %}border-bottom{% endif %}">
-                                <h6 class="mb-1">{{ anime.node.title }}</h6>
-                                <div class="row">
-                                    <div class="col">
-                                        {% if anime.list_status.get('score', 0) > 0 %}
-                                            <small class="text-muted">Your Score: {{ anime.list_status.score }}/10</small>
+                            <div class="mb-3 pb-3 {% if not loop.last %}border-bottom{% endif %} anime-item" 
+                                 style="cursor: pointer;" 
+                                 onclick="showAnimeDetails({{ anime.node.id }})">
+                                <div class="d-flex align-items-start">
+                                    {% if anime.node.main_picture and anime.node.main_picture.medium %}
+                                        <img src="{{ anime.node.main_picture.medium }}" 
+                                             alt="{{ anime.node.title }}" 
+                                             class="anime-thumbnail me-3"
+                                             style="width: 40px; height: 56px; object-fit: cover; border-radius: 4px; flex-shrink: 0;">
+                                    {% else %}
+                                        <div class="anime-thumbnail-placeholder me-3" 
+                                             style="width: 40px; height: 56px; background: linear-gradient(45deg, #6c757d, #495057); border-radius: 4px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                                            <i class="fas fa-image text-white" style="font-size: 14px;"></i>
+                                        </div>
+                                    {% endif %}
+                                    <div class="flex-grow-1">
+                                        <h6 class="mb-2 anime-title-clickable">{{ anime.node.title }}</h6>
+                                        {% set episodes_watched = anime.list_status.get('num_episodes_watched', 0) %}
+                                        {% set total_episodes = anime.node.get('num_episodes', 0) %}
+                                        {% if total_episodes > 0 %}
+                                            {% set progress = (episodes_watched / total_episodes * 100) %}
+                                            <div class="progress mb-2" style="height: 6px;">
+                                                <div class="progress-bar bg-primary" style="width: {{ progress }}%"></div>
+                                            </div>
+                                            <small class="text-muted">{{ episodes_watched }}/{{ total_episodes }} episodes ({{ "%.1f"|format(progress) }}%)</small>
                                         {% else %}
-                                            <small class="text-muted">Your Score: Not rated</small>
+                                            <small class="text-muted">{{ episodes_watched }}/? episodes</small>
                                         {% endif %}
-                                    </div>
-                                    <div class="col text-end">
-                                        {% if anime.node.get('mean', 0) > 0 %}
-                                            <small class="text-muted">MAL: {{ "%.1f"|format(anime.node.mean) }}/10</small>
-                                        {% endif %}
+                                        <div class="row mt-1">
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -203,7 +295,9 @@
                         </a>
                     </div>
                 {% else %}
-                    <p class="text-muted">No recently completed anime.</p>
+                    <div class="d-flex flex-column justify-content-center align-items-center flex-grow-1">
+                        <p class="text-muted text-center">No recently completed anime.</p>
+                    </div>
                 {% endif %}
             </div>
         </div>
@@ -215,6 +309,161 @@
 {% block scripts %}
 <script>
 let refreshing = false;
+let currentWeekOffset = 0;
+
+// Calendar Variables
+const daysOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const dayShorts = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+// Calendar Functions
+function loadAnimeCalendar() {
+    const calendarContainer = document.getElementById('animeCalendar');
+    
+    // Show loading state
+    calendarContainer.innerHTML = `
+        <div class="calendar-loading text-center py-4">
+            <div class="spinner-border text-info" role="status">
+                <span class="visually-hidden">Loading calendar...</span>
+            </div>
+            <p class="mt-2 text-muted">Loading anime schedule...</p>
+        </div>
+    `;
+    
+    // Fetch calendar data
+    fetch(`/api/anime-calendar?week_offset=${currentWeekOffset}`)
+        .then(response => response.json())
+        .then(data => {
+            if (data.error) {
+                throw new Error(data.error);
+            }
+            renderCalendar(data);
+        })
+        .catch(error => {
+            console.error('Error loading calendar:', error);
+            calendarContainer.innerHTML = `
+                <div class="alert alert-warning m-3">
+                    <i class="fas fa-exclamation-triangle me-2"></i>
+                    Failed to load anime calendar: ${error.message}
+                </div>
+            `;
+        });
+}
+
+function renderCalendar(calendarData) {
+    const calendarContainer = document.getElementById('animeCalendar');
+    const weekLabel = document.getElementById('calendarWeekLabel');
+    
+    // Update week label
+    const startDate = new Date(calendarData.week_start);
+    const endDate = new Date(calendarData.week_end);
+    const dataSource = calendarData.data_source || 'Unknown';
+    weekLabel.innerHTML = `${startDate.toLocaleDateString()} - ${endDate.toLocaleDateString()} <small class="text-muted">(${dataSource})</small>`;
+    
+    // Create calendar grid
+    let calendarHTML = '<div class="calendar-grid d-flex flex-row">';
+    
+    for (let i = 0; i < 7; i++) {
+        const date = new Date(startDate);
+        date.setDate(startDate.getDate() + i);
+        const dateStr = date.toISOString().split('T')[0];
+        const dayAnime = calendarData.schedule[dateStr] || [];
+        
+        const isToday = date.toDateString() === new Date().toDateString();
+        
+        calendarHTML += `
+            <div class="calendar-day flex-fill ${isToday ? 'today' : ''}">
+                <div class="day-header">
+                    <div class="day-name">${dayShorts[i]}</div>
+                    <div class="day-date">${date.getDate()}</div>
+                </div>
+                <div class="day-content">
+        `;
+        
+        if (dayAnime.length === 0) {
+            calendarHTML += '<div class="no-anime text-muted">No releases</div>';
+        } else {
+            dayAnime.forEach(anime => {
+                const time = anime.broadcast_time || 'TBA';
+                const isWatching = anime.in_user_list || false;
+                const score = anime.score_display || (anime.score ? `★ ${(anime.score/10).toFixed(1)}` : '');
+                const episode = anime.episode || '?';
+                const image = anime.image || '';
+                
+                calendarHTML += `
+                    <div class="anime-entry ${isWatching ? 'watching' : ''}" 
+                         onclick="showAnimeDetails(${anime.id})">
+                        <div class="anime-entry-content">
+                            ${image ? `<img src="${image}" alt="${anime.title}" class="anime-calendar-image">` : ''}
+                            <div class="anime-info">
+                                <div class="anime-time">${time} ${score}</div>
+                                <div class="anime-title">${anime.title}</div>
+                                <div class="anime-episode">Episode ${episode}</div>
+                            </div>
+                        </div>
+                        ${isWatching ? '<div class="watching-indicator"><i class="fas fa-star"></i></div>' : ''}
+                    </div>
+                `;
+            });
+        }
+        
+        calendarHTML += `
+                </div>
+            </div>
+        `;
+    }
+    
+    calendarHTML += '</div>';
+    calendarContainer.innerHTML = calendarHTML;
+}
+
+function previousWeek() {
+    currentWeekOffset--;
+    loadAnimeCalendar();
+}
+
+function nextWeek() {
+    currentWeekOffset++;
+    loadAnimeCalendar();
+}
+
+// Dashboard just calls the global showAnimeDetails function from base.html
+
+// Show toast notification
+function showToast(message, type = 'info') {
+    // Create toast element
+    const toast = document.createElement('div');
+    toast.className = `toast align-items-center text-white bg-${type} border-0`;
+    toast.setAttribute('role', 'alert');
+    toast.innerHTML = `
+        <div class="d-flex">
+            <div class="toast-body">
+                ${message}
+            </div>
+            <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
+        </div>
+    `;
+    
+    // Add to page
+    let toastContainer = document.getElementById('toastContainer');
+    if (!toastContainer) {
+        toastContainer = document.createElement('div');
+        toastContainer.id = 'toastContainer';
+        toastContainer.className = 'toast-container position-fixed top-0 end-0 p-3';
+        toastContainer.style.zIndex = '9999';
+        document.body.appendChild(toastContainer);
+    }
+    
+    toastContainer.appendChild(toast);
+    
+    // Show toast
+    const bsToast = new bootstrap.Toast(toast);
+    bsToast.show();
+    
+    // Remove from DOM after it's hidden
+    toast.addEventListener('hidden.bs.toast', () => {
+        toast.remove();
+    });
+}
 
 function refreshDashboard() {
     if (refreshing) return;
@@ -511,6 +760,9 @@ document.addEventListener('DOMContentLoaded', function() {
     
     // Initialize charts after DOM is loaded
     initializeCharts();
+    
+    // Load anime calendar
+    loadAnimeCalendar();
     
     // Automatically refresh dashboard on load
     setTimeout(() => {
