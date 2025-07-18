@@ -1,0 +1,259 @@
+{% extends "base.html" %}
+
+{% block title %}Doujin Gallery{% endblock title %}
+
+{% block content %}
+<div class="gallery-container">
+    <!-- Upload Button -->
+    <div class="upload-section">
+        <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#uploadModal">
+            <i class="fas fa-upload"></i> Upload New Doujin
+        </button>
+    </div>
+
+    <!-- Gallery Header -->
+    <div class="gallery-header">
+        <div class="gallery-stats">
+            <span>Showing {{ doujins|length }} galleries</span>
+        </div>
+        <div class="gallery-controls">
+            <select class="form-select" id="sortOrder">
+                <option value="newest">Newest</option>
+                <option value="oldest">Oldest</option>
+                <option value="title">Title</option>
+                <option value="pages">Pages</option>
+            </select>
+        </div>
+    </div>
+
+    <!-- Gallery Grid -->
+    <div class="gallery-grid">
+        {% for doujin in doujins %}
+        <div class="gallery-item">
+            <a href="{{ url_for('view_doujin', doujin_id=doujin.id) }}" class="gallery-link">
+                <div class="gallery-preview">
+                    <img src="{{ url_for('static', filename='doujins/gallery/' + doujin.thumbnail) }}" 
+                         alt="{{ doujin.title }}"
+                         loading="lazy">
+                    <div class="gallery-pages">{{ doujin.pages }} pages</div>
+                </div>
+                <div class="gallery-info">
+                    <div class="gallery-title">{{ doujin.title }}</div>
+                    <div class="gallery-meta">
+                        <div class="gallery-tags">
+                            {% if doujin.category.genre %}
+                            <span class="tag-group genre">
+                                {% for tag in doujin.category.genre %}
+                                <span class="tag tag-genre">{{ tag }}</span>
+                                {% endfor %}
+                            </span>
+                            {% endif %}
+                            {% if doujin.category.content %}
+                            <span class="tag-group content">
+                                {% for tag in doujin.category.content %}
+                                <span class="tag tag-content">{{ tag }}</span>
+                                {% endfor %}
+                            </span>
+                            {% endif %}
+                            {% if doujin.category.themes %}
+                            <span class="tag-group themes">
+                                {% for tag in doujin.category.themes %}
+                                <span class="tag tag-theme">{{ tag }}</span>
+                                {% endfor %}
+                            </span>
+                            {% endif %}
+                            {% if doujin.category.language %}
+                            <span class="tag-group language">
+                                {% for tag in doujin.category.language %}
+                                <span class="tag tag-language">{{ tag }}</span>
+                                {% endfor %}
+                            </span>
+                            {% endif %}
+                        </div>
+                        <span class="upload-date">{{ doujin.uploaded_at }}</span>
+                    </div>
+                </div>
+            </a>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+
+<!-- Upload Modal -->
+<div class="modal fade" id="uploadModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">Upload New Doujin</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <form action="{{ url_for('upload_doujin') }}" method="POST" enctype="multipart/form-data" id="uploadForm">
+                    <div class="mb-3">
+                        <label for="title" class="form-label">Title</label>
+                        <input type="text" class="form-control" id="title" name="title" required>
+                    </div>
+                    <div class="mb-3">
+                        <label for="archive" class="form-label">Archive File (ZIP)</label>
+                        <input type="file" class="form-control" id="archive" name="archive" 
+                               accept=".zip,.cbz" required>
+                        <div class="form-text">
+                            Supported formats: ZIP, CBZ<br>
+                            Maximum size: 100MB
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label">Tags</label>
+                        <div class="tag-categories">
+                            <!-- Genre Tags -->
+                            <div class="tag-category mb-2">
+                                <label class="form-label text-muted small">Genre:</label>
+                                <div class="tag-list" id="genreTags">
+                                    {% for tag in allowed_tags.genre %}
+                                    <div class="form-check form-check-inline">
+                                        <input class="form-check-input tag-checkbox" type="checkbox" 
+                                               name="tags" value="{{ tag }}" id="tag-{{ tag }}">
+                                        <label class="form-check-label" for="tag-{{ tag }}">
+                                            {{ tag }}
+                                        </label>
+                                    </div>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                            
+                            <!-- Content Rating Tags -->
+                            <div class="tag-category mb-2">
+                                <label class="form-label text-muted small">Content Rating:</label>
+                                <div class="tag-list" id="contentTags">
+                                    {% for tag in allowed_tags.content %}
+                                    <div class="form-check form-check-inline">
+                                        <input class="form-check-input tag-checkbox" type="checkbox" 
+                                               name="tags" value="{{ tag }}" id="tag-{{ tag }}">
+                                        <label class="form-check-label" for="tag-{{ tag }}">
+                                            {{ tag }}
+                                        </label>
+                                    </div>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                            
+                            <!-- Themes Tags -->
+                            <div class="tag-category mb-2">
+                                <label class="form-label text-muted small">Themes:</label>
+                                <div class="tag-list" id="themeTags">
+                                    {% for tag in allowed_tags.themes %}
+                                    <div class="form-check form-check-inline">
+                                        <input class="form-check-input tag-checkbox" type="checkbox" 
+                                               name="tags" value="{{ tag }}" id="tag-{{ tag }}">
+                                        <label class="form-check-label" for="tag-{{ tag }}">
+                                            {{ tag }}
+                                        </label>
+                                    </div>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                            
+                            <!-- Language Tags -->
+                            <div class="tag-category mb-2">
+                                <label class="form-label text-muted small">Language:</label>
+                                <div class="tag-list" id="languageTags">
+                                    {% for tag in allowed_tags.language %}
+                                    <div class="form-check form-check-inline">
+                                        <input class="form-check-input tag-checkbox" type="checkbox" 
+                                               name="tags" value="{{ tag }}" id="tag-{{ tag }}">
+                                        <label class="form-check-label" for="tag-{{ tag }}">
+                                            {{ tag }}
+                                        </label>
+                                    </div>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <input type="hidden" id="selectedTags" name="tags" value="">
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" form="uploadForm" class="btn btn-primary">Upload</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Progress Modal -->
+<div class="modal fade" id="progressModal" data-bs-backdrop="static">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-body text-center">
+                <div class="spinner-border mb-3" role="status"></div>
+                <h5 class="upload-status">Processing upload...</h5>
+                <div class="progress">
+                    <div class="progress-bar" role="progressbar" style="width: 0%"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock content %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/doujin.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/tags.css') }}">
+{% endblock extra_css %}
+
+{% block extra_js %}
+<script>
+document.getElementById('uploadForm').onsubmit = function() {
+    // Collect all checked tags
+    const checkedTags = Array.from(document.querySelectorAll('.tag-checkbox:checked'))
+        .map(checkbox => checkbox.value);
+    
+    // Update the hidden input with the selected tags
+    document.getElementById('selectedTags').value = checkedTags.join(',');
+    
+    // Show progress modal
+    document.getElementById('uploadModal').style.display = 'none';
+    document.getElementById('progressModal').style.display = 'block';
+};
+
+// Initialize tooltips
+document.addEventListener('DOMContentLoaded', function() {
+    // Initialize Bootstrap tooltips
+    var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
+    var tooltipList = tooltipTriggerList.map(function(tooltipTriggerEl) {
+        return new bootstrap.Tooltip(tooltipTriggerEl);
+    });
+
+    // Sort functionality
+    document.getElementById('sortOrder').addEventListener('change', function() {
+        const sortBy = this.value;
+        const grid = document.querySelector('.gallery-grid');
+        const items = Array.from(grid.children);
+        
+        items.sort((a, b) => {
+            if (sortBy === 'newest') {
+                const dateA = a.querySelector('.upload-date').textContent;
+                const dateB = b.querySelector('.upload-date').textContent;
+                return new Date(dateB) - new Date(dateA);
+            } else if (sortBy === 'oldest') {
+                const dateA = a.querySelector('.upload-date').textContent;
+                const dateB = b.querySelector('.upload-date').textContent;
+                return new Date(dateA) - new Date(dateB);
+            } else if (sortBy === 'title') {
+                const titleA = a.querySelector('.gallery-title').textContent;
+                const titleB = b.querySelector('.gallery-title').textContent;
+                return titleA.localeCompare(titleB);
+            } else if (sortBy === 'pages') {
+                const pagesA = parseInt(a.querySelector('.gallery-pages').textContent);
+                const pagesB = parseInt(b.querySelector('.gallery-pages').textContent);
+                return pagesB - pagesA;
+            }
+        });
+
+        items.forEach(item => grid.appendChild(item));
+    });
+});
+</script>
+{% endblock extra_js %}

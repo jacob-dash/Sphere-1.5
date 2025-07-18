@@ -1,0 +1,477 @@
+{% extends "base.html" %}
+
+{% block head %}
+{{ super() }}
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+<style>
+        #doujinViewer {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 9999;
+            display: none;
+        }
+        .image-viewer {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            background: #000;
+            color: #fff;
+        }
+
+        .viewer-header {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            background: rgba(0, 0, 0, 0.8);
+            z-index: 100;
+            padding: 10px 20px;
+        }
+
+        .header-content {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .back-button {
+            color: #fff;
+            text-decoration: none;
+            padding: 5px 10px;
+            border: 1px solid #fff;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+
+        .back-button:hover {
+            background: rgba(255, 255, 255, 0.1);
+        }
+
+        #imageViewer {
+            flex: 1;
+            position: relative;
+            margin-top: 60px;
+            margin-bottom: 60px;
+            margin-left: 250px;
+            width: calc(100% - 250px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+
+        .image-container {
+            display: none;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .image-container.active {
+            display: flex;
+        }
+
+        .doujin-image {
+            max-width: 95vw;
+            max-height: calc(100vh - 140px);
+            object-fit: contain;
+            pointer-events: none;
+            user-select: none;
+        }
+
+        .page-number {
+            position: fixed;
+            bottom: 70px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.7);
+            padding: 5px 15px;
+            border-radius: 15px;
+            z-index: 10;
+        }
+
+        .viewer-controls {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: 60px;
+            background: rgba(0, 0, 0, 0.8);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+
+        .control-group {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 5px;
+            border-radius: 4px;
+        }
+
+        .control-button {
+            background: #333;
+            border: none;
+            color: #fff;
+            padding: 5px 15px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+
+        .control-button:hover {
+            background: #444;
+        }
+
+        .page-select {
+            background: #333;
+            color: #fff;
+            border: none;
+            padding: 5px;
+            border-radius: 4px;
+            width: 100px;
+        }
+
+        .nav-hint {
+            position: fixed;
+            top: 50%;
+            transform: translateY(-50%);
+            background: rgba(0, 0, 0, 0.3);
+            color: white;
+            padding: 40px 15px;
+            cursor: pointer;
+            opacity: 0;
+            transition: opacity 0.3s;
+            z-index: 90;
+        }
+
+        .nav-hint:hover {
+            opacity: 1 !important;
+            background: rgba(0, 0, 0, 0.6);
+        }
+
+        .nav-hint.prev { left: 0; border-radius: 0 5px 5px 0; }
+        .nav-hint.next { right: 0; border-radius: 5px 0 0 5px; }
+
+        .header-content {
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        .title-section {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .metadata {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .page-count {
+            color: #aaa;
+            font-size: 0.9rem;
+        }
+
+        .metadata-panel {
+            position: fixed;
+            left: 20px;
+            bottom: 80px;  /* Position from bottom, leaving space for controls */
+            width: 220px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            padding-right: 10px;
+            /* Remove scroll and let it naturally flow up */
+            overflow: visible;
+        }
+
+        .metadata-section {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding: 15px;
+            background: rgba(0, 0, 0, 0.85);
+            border-radius: 8px;
+            backdrop-filter: blur(5px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .tags-header {
+            color: #aaa;
+            font-size: 0.9rem;
+            font-weight: 500;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding-bottom: 4px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .tags {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+        }
+
+        .tag {
+            background: rgba(255, 255, 255, 0.1);
+            padding: 4px 12px;
+            border-radius: 16px;
+            font-size: 0.85rem;
+            transition: all 0.2s ease;
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            color: #fff !important;  /* Force white color even for links */
+            text-decoration: none !important;  /* Remove underline */
+            cursor: pointer;
+        }
+
+        .tag:hover {
+            background: rgba(255, 255, 255, 0.2);
+            transform: translateY(-1px);
+        }
+        
+        .title {
+            color: #fff;
+            font-size: 1rem;
+            line-height: 1.4;
+            word-break: break-word;
+        }
+        
+        .metadata-section {
+            padding: 12px;
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+    </style>
+{% endblock head %}
+
+{% block content %}
+<div class="image-viewer">
+        <!-- Header -->
+        <div class="viewer-header">
+            <div class="header-content">
+                <div class="title-section">
+                    <h2 style="margin: 0; font-size: 1.2rem;">{{ title }}</h2>
+                    <div class="metadata">
+                        <span class="page-count"><i class="fas fa-book-open me-1"></i>{{ images|length }} pages</span>
+                        <a href="{{ url_for('doujin_gallery') }}" class="back-button">
+                            <i class="fas fa-arrow-left"></i> Back to Gallery
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="metadata-panel">
+            {% if title %}
+            <div class="metadata-section">
+                <div class="tags-header">
+                    <i class="fas fa-heading me-2"></i>Title
+                </div>
+                <div class="title">{{ title }}</div>
+            </div>
+            {% endif %}
+
+            {% if artists %}
+            <div class="metadata-section">
+                <div class="tags-header">
+                    <i class="fas fa-user-paintbrush me-2"></i>Artists
+                </div>
+                <div class="tags">
+                    {% for artist in artists %}
+                    <a href="{{ url_for('doujin_gallery', search=artist, type='artist') }}" class="tag"><i class="fas fa-user me-1"></i>{{ artist }}</a>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+
+            <script>
+                console.log('Folder:', '{{ folder }}');
+                console.log('Title:', '{{ title }}');
+                console.log('Tags:', JSON.parse('{{ tags|tojson|safe }}'));
+                console.log('Artists:', JSON.parse('{{ artists|tojson|safe }}'));
+            </script>
+            {% if tags %}
+            <div class="metadata-section">
+                <div class="tags-header">
+                    <i class="fas fa-tags me-2"></i>Tags
+                </div>
+                <div class="tags">
+                    {% for tag in tags %}
+                    <a href="{{ url_for('doujin_gallery', search=tag, type='tag') }}" class="tag"><i class="fas fa-tag me-1"></i>{{ tag }}</a>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+
+            {% if languages %}
+            <div class="metadata-section">
+                <div class="tags-header">
+                    <i class="fas fa-language me-2"></i>Languages
+                </div>
+                <div class="tags">
+                    {% for language in languages %}
+                    <a href="{{ url_for('doujin_gallery', search=language, type='language') }}" class="tag"><i class="fas fa-globe me-1"></i>{{ language }}</a>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+
+            {% if categories %}
+            <div class="metadata-section">
+                <div class="tags-header">
+                    <i class="fas fa-folder me-2"></i>Categories
+                </div>
+                <div class="tags">
+                    {% for category in categories %}
+                    <a href="{{ url_for('doujin_gallery', search=category, type='category') }}" class="tag"><i class="fas fa-folder me-1"></i>{{ category }}</a>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- Image Viewer -->
+        <div id="imageViewer">
+            {% for image in images %}
+            <div class="image-container {% if loop.index == 1 %}active{% endif %}" id="page-{{ loop.index }}">
+                <img src="{{ url_for('serve_doujin_file', folder=folder, filename=image.split('/')[-1]) }}" 
+                     alt="Page {{ loop.index }}"
+                     class="doujin-image"
+                     {% if loop.index > 2 %}loading="lazy"{% endif %}>
+            </div>
+            {% endfor %}
+            
+            <!-- Navigation Hints -->
+            <div class="nav-hint prev">
+                <i class="fas fa-chevron-left fa-2x"></i>
+            </div>
+            <div class="nav-hint next">
+                <i class="fas fa-chevron-right fa-2x"></i>
+            </div>
+        </div>
+
+        <!-- Viewer Controls -->
+        <div class="viewer-controls">
+            <div class="control-group">
+                <button class="control-button" id="prevPage">
+                    <i class="fas fa-chevron-left"></i> Previous
+                </button>
+                <select class="page-select" id="pageSelect">
+                    {% for i in range(1, images|length + 1) %}
+                    <option value="{{ i }}">{{ i }} / {{ images|length }}</option>
+                    {% endfor %}
+                </select>
+                <button class="control-button" id="nextPage">
+                    Next <i class="fas fa-chevron-right"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+{% endblock content %}
+
+{% block scripts %}
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        const viewer = document.getElementById('imageViewer');
+        const pageSelect = document.getElementById('pageSelect');
+        const prevBtn = document.getElementById('prevPage');
+        const nextBtn = document.getElementById('nextPage');
+        const prevHint = document.querySelector('.nav-hint.prev');
+        const nextHint = document.querySelector('.nav-hint.next');
+        const totalPages = {{ images|length }};
+        let currentPage = 1;
+
+        function showPage(pageNum) {
+            document.querySelectorAll('.image-container').forEach(container => {
+                container.style.display = 'none';
+                container.classList.remove('active');
+            });
+            
+            const page = document.getElementById(`page-${pageNum}`);
+            if (page) {
+                page.style.display = 'flex';
+                page.classList.add('active');
+                pageSelect.value = pageNum;
+                currentPage = pageNum;
+
+                if (pageNum < totalPages) {
+                    const nextImage = document.getElementById(`page-${pageNum + 1}`)?.querySelector('img');
+                    if (nextImage && nextImage.loading !== 'eager') {
+                        nextImage.loading = 'eager';
+                    }
+                }
+            }
+        }
+
+        function goToPrevPage() {
+            if (currentPage > 1) {
+                showPage(currentPage - 1);
+            }
+        }
+
+        function goToNextPage() {
+            if (currentPage < totalPages) {
+                showPage(currentPage + 1);
+            }
+        }
+
+        pageSelect.addEventListener('change', function() {
+            showPage(parseInt(this.value));
+        });
+
+        prevBtn.addEventListener('click', goToPrevPage);
+        nextBtn.addEventListener('click', goToNextPage);
+        prevHint.addEventListener('click', goToPrevPage);
+        nextHint.addEventListener('click', goToNextPage);
+
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'ArrowLeft') {
+                goToPrevPage();
+                e.preventDefault();
+            } else if (e.key === 'ArrowRight') {
+                goToNextPage();
+                e.preventDefault();
+            }
+        });
+
+        let timeout;
+        viewer.addEventListener('mousemove', function() {
+            document.querySelectorAll('.nav-hint').forEach(hint => {
+                hint.style.opacity = '0.5';
+            });
+            
+            clearTimeout(timeout);
+            timeout = setTimeout(() => {
+                document.querySelectorAll('.nav-hint').forEach(hint => {
+                    hint.style.opacity = '0';
+                });
+            }, 2000);
+        });
+
+        showPage(1);
+    });
+    </script>
+{% endblock scripts %}

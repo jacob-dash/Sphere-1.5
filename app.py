@@ -1,4 +1,15 @@
-from flask import Flask, render_template, jsonify, request, redirect, url_for, session, make_response, g
+
+from config import Config
+from flask import Flask, render_template, jsonify, request, redirect, url_for, session, make_response, g, flash, send_file, send_from_directory
+app = Flask(__name__)
+app.secret_key = Config.SECRET_KEY
+
+# Custom route to serve gallery images with special characters in folder names
+@app.route('/gallery_image/<path:folder>/<filename>')
+def serve_gallery_image(folder, filename):
+    gallery_folder = os.path.join(app.root_path, 'static', 'doujins', 'gallery')
+    return send_from_directory(os.path.join(gallery_folder, folder), filename)
+from flask import Flask, render_template, jsonify, request, redirect, url_for, session, make_response, g, flash, send_file
 import json
 import os
 import concurrent.futures
@@ -9,9 +20,18 @@ import glob
 import hashlib
 from datetime import datetime, timedelta
 from flask import send_file
+from werkzeug.utils import secure_filename
+from PIL import Image
+import shutil
 from main import MyAnimeListOAuth, load_saved_tokens
+import zipfile
+import magic
+import io
+import re
+from urllib.parse import unquote
 
 # Import optimization modules
+
 from config import Config
 
 # Try to import enhanced modules, fallback to basic ones
@@ -70,6 +90,43 @@ dashboard_cache = {
     'timestamp': 0,
     'loading': False
 }
+
+# Initialize database
+try:
+    from database import DatabaseManager, DoujinFavoriteManager
+    db_manager = DatabaseManager()
+    favorite_manager = DoujinFavoriteManager(db_manager)
+except Exception as e:
+    print(f"Error initializing database: {e}")
+    raise
+
+# Ensure we have a database connection for each request
+@app.before_request
+def before_request():
+    """Set up database connection before each request"""
+    if not hasattr(g, 'db'):
+        try:
+            g.db = db_manager.get_connection()
+        except Exception as e:
+            print(f"Error getting database connection: {e}")
+            g.db = None
+
+@app.teardown_request
+def teardown_request(exception):
+    """Clean up database connection after each request"""
+    db = getattr(g, 'db', None)
+    if db is not None:
+        try:
+            db_manager.release_connection(db)
+        except Exception as e:
+            print(f"Error releasing database connection: {e}")
+            try:
+                if hasattr(db, 'close'):
+                    db.close()
+            except:
+                pass
+        finally:
+            g.db = None
 
 def fetch_user_data(oauth):
     """Fetch user data with caching and monitoring."""
@@ -1630,40 +1687,776 @@ def api_update_status():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-if __name__ == '__main__':
-    # Start background task manager
-    background_task_manager.start()
+# Doujin upload configuration
+UPLOAD_FOLDER = os.path.join('static', 'doujins', 'uploads')
+GALLERY_FOLDER = os.path.join('static', 'doujins', 'gallery')
+ALLOWED_EXTENSIONS = {'zip', 'cbz'}
+MAX_UPLOAD_SIZE = 100 * 1024 * 1024  # 100MB
+ALLOWED_IMAGE_TYPES = {'image/jpeg', 'image/png', 'image/gif'}
+
+# Default languages list for autocomplete
+LANGUAGES = ['english', 'japanese', 'chinese', 'korean', 'translated']
+
+# Ensure directories exist
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+os.makedirs(GALLERY_FOLDER, exist_ok=True)
+
+def allowed_file(filename):
+    return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
+
+def allowed_image_type(file_content):
+    mime = magic.from_buffer(file_content, mime=True)
+    return mime in ALLOWED_IMAGE_TYPES
+
+def process_image(image_data):
+    """Process and optimize an image"""
+    try:
+        img = Image.open(io.BytesIO(image_data))
+        img = img.convert('RGB')
+        
+        # Calculate new size while maintaining aspect ratio
+        max_size = (1920, 1920)
+        img.thumbnail(max_size, Image.Resampling.LANCZOS)
+        
+        output = io.BytesIO()
+        img.save(output, format='JPEG', quality=85, optimize=True)
+        return output.getvalue()
+    except Exception:
+        return None
+
+def clean_tags(tags):
+    """Clean and normalize tags from raw input"""
+    # Convert to list if string (handle both comma and space-separated)
+    if isinstance(tags, str):
+        # Split by commas first, then by spaces if no commas found
+        if ',' in tags:
+            tags = [t.strip() for t in tags.split(',')]
+        else:
+            tags = [t.strip() for t in tags.split()]
+    elif isinstance(tags, (list, tuple)):
+        # If it's already a list, make a copy to avoid modifying the input
+        tags = list(tags)
+    else:
+        # If it's neither string nor list, return empty list
+        return []
     
-    # Schedule background tasks for maintenance
-    if Config.ENABLE_BACKGROUND_REFRESH:
-        # Schedule cache cleanup every hour
-        background_task_manager.schedule_task(
-            "cache_cleanup",
-            cache_manager.cleanup_expired,
-            interval=3600,  # 1 hour
-            delay=300  # Start after 5 minutes
-        )
-        
-        # Update performance monitor with cache stats periodically
-        def update_performance_cache_stats():
-            cache_stats = cache_manager.get_stats()
-            performance_monitor.cache_stats.update(cache_stats)
-        
-        background_task_manager.schedule_task(
-            "performance_update",
-            update_performance_cache_stats,
-            interval=60,  # 1 minute
-            delay=10  # Start after 10 seconds
-        )
+    # Normalize and clean each tag
+    cleaned_tags = []
+    for tag in tags:
+        # Skip empty tags
+        if not tag or not tag.strip():
+            continue
+        # Clean the tag
+        clean_tag = tag.lower().strip()
+        # Skip if too long
+        if len(clean_tag) > 50:
+            continue
+        cleaned_tags.append(clean_tag)
+    
+    # Remove duplicates while preserving order
+    seen = set()
+    return [tag for tag in cleaned_tags if not (tag in seen or seen.add(tag))]
+
+def parse_doujin_folder_name(folder_name):
+    """Parse a doujin folder name with metadata in brackets.
+    Example: [123855][minase][(C87) [DRAGON PANDA (Minase)] Shokugeki no Haisha (Shokugeki no Soma) [Chinese] [脸肿汉化组]]
+    """
+    metadata = {
+        'id': '',
+        'artists': [],
+        'groups': [],
+        'title': '',
+        'parody': [],
+        'language': [],
+        'event': '',
+        'translators': [],
+        'tags': []  # Added tags field
+    }
+    
+    # Extract ID if present
+    id_match = re.match(r'\[(\d+)\]', folder_name)
+    if id_match:
+        metadata['id'] = id_match.group(1)
+    
+    # Extract artist names (first artist bracket after ID)
+    artist_match = re.search(r'\[\d+\]\[([^\[\]]+?)\]', folder_name)
+    if artist_match:
+        metadata['artists'].append(artist_match.group(1))
+    
+    # Extract event info (e.g., C87)
+    event_match = re.search(r'\((C\d+)\)', folder_name)
+    if event_match:
+        metadata['event'] = event_match.group(1)
+    
+    # Extract groups
+    group_matches = re.findall(r'\[([^\[\]]+?)\s*\(([^\(\)]+)\)\]', folder_name)
+    for group, artist in group_matches:
+        metadata['groups'].append(group.strip())
+        if artist not in metadata['artists']:
+            metadata['artists'].append(artist.strip())
+    
+    # Extract main title and parody
+    title_match = re.search(r'\]([^\[\]]+?)\(([^\(\)]+?)\)', folder_name)
+    if title_match:
+        metadata['title'] = title_match.group(1).strip()
+        metadata['parody'] = [p.strip() for p in title_match.group(2).split(',')]
+    elif title_match := re.search(r'\]([^\[\]]+?)(?:\[|$)', folder_name):
+        metadata['title'] = title_match.group(1).strip()
+    
+    # Extract language and translation group
+    lang_match = re.search(r'\[(Chinese|English|Japanese)\](?:\s*\[([^\[\]]+)\])?', folder_name)
+    if lang_match:
+        metadata['language'] = [lang_match.group(1).lower()]
+        if lang_match.group(2):
+            metadata['translators'] = [lang_match.group(2)]
+    
+    # Extract title from last part of folder name
+    title_match = re.search(r'\]([^\[\]]+?)(?:\[|$)', folder_name)
+    if title_match:
+        title = title_match.group(1).strip()
+        metadata['title'] = title
+        # Add title as a tag
+        metadata['tags'].append(title)
+
+    # Add the artist name as a tag too
+    if metadata['artists']:
+        metadata['tags'].extend(metadata['artists'])
+
+    # Add any text in square brackets as tags (except ID and special tags)
+    all_matches = re.findall(r'\[([^\[\]]+?)\]', folder_name)
+    for tag in all_matches:
+        tag = tag.strip()
+        # Skip ID and certain special tags
+        if (not tag.isdigit() and  # not an ID
+            not tag.startswith('C') and  # not an event
+            tag not in ['Chinese', 'English', 'Japanese']):  # not a language
+            metadata['tags'].append(tag)
+    
+    return metadata
+
+def normalize_path(path):
+    """Normalize a path for consistent comparison."""
+    from urllib.parse import unquote
+    # Normalize slashes and handle URL encoding
+    path = unquote(path.replace('\\', '/'))
+    # Remove any trailing slashes
+    path = path.rstrip('/')
+    return path
+
+def make_url_safe(text):
+    """Make text URL-safe by properly encoding it."""
+    from urllib.parse import quote
+    return quote(text, safe='')
+
+GALLERY_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'doujins', 'gallery')
+
+# Define constants
+GALLERY_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'doujins', 'gallery')
+
+# Global constants
+GALLERY_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'doujins', 'gallery')
+
+def natural_key(string):
+    """Helper function for natural sorting"""
+    return [int(s) if s.isdigit() else s.lower() for s in re.split(r'(\d+)', str(string))]
+
+@app.route('/doujins')
+def doujin_gallery():
+    """Display the doujin gallery page with optional search functionality"""
+    doujins = []
+    search_query = request.args.get('search', '').lower()
+    search_type = request.args.get('type', 'title')  # title, artist, or tag
+    show_favorites = request.args.get('favorites', '').lower() == 'true'
+    user_id = session.get('user_id', 'default_user')
     
     try:
-        app.run(
-            debug=Config.DEBUG, 
-            host=Config.HOST, 
-            port=Config.PORT,
-            threaded=True
-        )
-    finally:
-        # Cleanup on shutdown
-        background_task_manager.stop()
-        cache_manager.cleanup_expired()
+        # Always get user's favorites to properly display favorite status
+        favorite_ids = favorite_manager.get_favorites(user_id)
+        
+        # Get and sort all folders
+        if os.path.exists(GALLERY_FOLDER):
+            folders = sorted(os.listdir(GALLERY_FOLDER))
+        else:
+            folders = []
+            os.makedirs(GALLERY_FOLDER, exist_ok=True)
+        
+        for folder in folders:
+            folder_path = os.path.join(GALLERY_FOLDER, folder)
+            if not os.path.isdir(folder_path):
+                continue
+                
+            # Get doujin info with favorite status
+            doujin_info = get_doujin_info(folder, favorite_ids)
+            if not doujin_info:
+                continue
+
+
+            # Only include if folder exists and at least one image file exists (e.g., 01.jpg)
+            folder_path = os.path.join(GALLERY_FOLDER, folder)
+            if not os.path.isdir(folder_path):
+                continue
+            try:
+                has_image = any(f.lower().endswith(('.jpg', '.jpeg', '.png', '.gif')) for f in os.listdir(folder_path))
+            except Exception:
+                continue
+            if not has_image:
+                continue
+
+            # Skip if we're showing only favorites and this isn't one
+            if show_favorites and not doujin_info.get('is_favorite', False):
+                continue
+
+            # Add basic metadata if not present
+            if 'title' not in doujin_info:
+                doujin_info['title'] = folder
+
+            # Apply search filters if present
+            if search_query:
+                if search_type == 'title' and search_query not in doujin_info['title'].lower():
+                    continue
+                elif search_type == 'artist' and not any(search_query in artist.lower() for artist in doujin_info.get('artists', [])):
+                    continue
+                elif search_type == 'tag' and not any(search_query in tag.lower() for tag in doujin_info.get('tag', [])):
+                    continue
+
+            # Ensure the raw folder name is available for URL generation
+            doujin_info['folder'] = folder
+            doujins.append(doujin_info)
+            
+    except Exception as e:
+        print(f"Error loading gallery: {e}")
+        
+    # Sort doujins by title
+    doujins.sort(key=lambda x: natural_key(x.get('title', '')))
+        
+    return render_template('doujin_viewer.html', 
+                         doujins=doujins,
+                         search_query=search_query,
+                         search_type=search_type,
+                         languages=['english', 'japanese', 'chinese'])
+
+    
+    # Sort doujins by title
+    doujins.sort(key=lambda x: natural_key(x.get('title', '')))
+    
+    return render_template('doujin_viewer.html', 
+                         doujins=doujins,
+                         search_query=search_query,
+                         search_type=search_type,
+                         languages=['english', 'japanese', 'chinese'])
+
+
+@app.route('/doujins/upload', methods=['POST'])
+def upload_doujin():
+    """Handle doujin archive upload"""
+    if 'archive' not in request.files:
+        flash('No file uploaded', 'error')
+        return redirect(url_for('doujin_gallery'))
+    
+    archive_file = request.files['archive']
+    if not archive_file or not allowed_file(archive_file.filename):
+        flash('Invalid file type. Only ZIP and CBZ files are allowed.', 'error')
+        return redirect(url_for('doujin_gallery'))
+    
+    # Check file size
+    archive_file.seek(0, os.SEEK_END)
+    size = archive_file.tell()
+    if size > MAX_UPLOAD_SIZE:
+        flash('File too large. Maximum size is 100MB.', 'error')
+        return redirect(url_for('doujin_gallery'))
+    archive_file.seek(0)
+    
+    title = request.form.get('title', 'Untitled')
+    # Get and clean tags from form
+    tags = request.form.get('tags', '').strip()
+    if not tags:
+        # If no tags provided, try to extract from title
+        title_words = clean_tags(title)
+        tags = title_words
+    else:
+        tags = clean_tags(tags)
+    
+    try:
+        # Generate a folder name in the standard format
+        folder_id = hashlib.md5(f"{title}{time.time()}".encode()).hexdigest()[:6]
+        folder_name = f"[{folder_id}][unknown]"
+        
+        # If we have more metadata, add it to the folder name
+        artists = request.form.get('artists', '').strip()
+        if artists:
+            folder_name += f"[{artists}]"
+        
+        # Add the title
+        folder_name += f"[{title}]"
+        
+        # Add language if specified
+        language = request.form.get('language', 'English').strip()
+        if language:
+            folder_name += f" [{language}]"
+        
+        # Create the folder with metadata-rich name
+        folder_path = os.path.join(GALLERY_FOLDER, folder_name)
+        os.makedirs(folder_path, exist_ok=True)
+        
+        # Save and process archive
+        archive_path = os.path.join(folder_path, 'archive.zip')
+        archive_file.save(archive_path)
+        
+        images = []
+        with zipfile.ZipFile(archive_path, 'r') as zf:
+            # Get all image files and sort them naturally (so 1.jpg comes before 10.jpg)
+            files = [f for f in zf.namelist() 
+                    if not f.startswith('__MACOSX') and 
+                    f.lower().endswith(('.jpg', '.jpeg', '.png', '.gif'))]
+            
+            # Natural sort for filenames (so 1.jpg comes before 10.jpg)
+            def natural_key(string):
+                return [int(s) if s.isdigit() else s.lower() for s in re.split(r'(\d+)', string)]
+           
+            files.sort(key=natural_key)
+            
+            for filename in files:
+                try:
+                    with zf.open(filename) as image_file:
+                        image_data = image_file.read()
+                        
+                        if not allowed_image_type(image_data):
+                            continue
+                            
+                        # Process and save image
+                        processed_image = process_image(image_data)
+                        if processed_image:
+                            # Keep original filename but ensure it ends in .jpg
+                            base_name = os.path.splitext(os.path.basename(filename))[0]
+                            image_path = os.path.join(folder_path, f"{base_name}.jpg")
+                            with open(image_path, 'wb') as f:
+                                f.write(processed_image)
+                            images.append(f"{base_name}.jpg")
+                            
+                            # No need to create thumbnail, we'll use 01.jpg directly
+                except Exception as e:
+                    app.logger.error(f"Error processing {filename}: {e}")
+                    continue
+        
+               
+        # Remove the original archive
+        os.remove(archive_path)
+        
+        if not images:
+            shutil.rmtree(folder_path)
+            flash('No valid images found in the archive.', 'error')
+            return redirect(url_for('doujin_gallery'))
+        
+        # Log tag processing
+        app.logger.info(f"Processing tags: {tags}")
+        
+        # Save metadata in standardized format
+        metadata = {
+            'title': title,
+            'Pages': len(images),
+            'upload_date': datetime.now().isoformat(),
+            'files': images,  # Keep this for internal use
+            'tag': tags,
+            'parody': ['Unknown'],  # Match the format from your example
+            'character': ['Unknown'],
+            'artist': [],
+            'group': ['Unknown'],
+            'language': ['english'],  # Default to English
+            'category': ['doujinshi'],
+            'favorite_counts': 0,
+            'URL': ''  # Optional external URL
+        }
+        with open(os.path.join(folder_path, 'metadata.json'), 'w') as f:
+            json.dump(metadata, f, indent=4)
+
+        flash('Upload successful!', 'success')
+    except Exception as e:
+        app.logger.error(f"Upload error: {e}")
+        if os.path.exists(folder_path):
+            shutil.rmtree(folder_path)
+        flash('Error processing upload.', 'error')
+    
+    return redirect(url_for('doujin_gallery'))
+
+@app.route('/doujins/<path:doujin_id>')
+def view_doujin(doujin_id):
+    """View a specific doujin"""
+    try:
+        # URL decode the doujin_id and handle special characters
+        from urllib.parse import unquote
+        doujin_id = unquote(doujin_id)
+        
+        # Clean and normalize the paths
+        gallery_root = os.path.abspath(GALLERY_FOLDER)
+        requested_path = os.path.normpath(os.path.join(gallery_root, doujin_id))
+        
+        # Security check: make sure the requested path is within gallery folder
+        if not os.path.commonpath([gallery_root]) == os.path.commonpath([gallery_root, requested_path]):
+            app.logger.warning(f"Attempted access outside gallery folder: {requested_path}")
+            flash('Access denied', 'error')
+            return redirect(url_for('doujin_gallery'))
+        
+        # If direct path doesn't exist, try to find a matching folder
+        if not os.path.exists(requested_path):
+            # List all folders and find an exact match (case-sensitive)
+            all_folders = os.listdir(gallery_root)
+            matching_folder = None
+            for folder in all_folders:
+                if folder == doujin_id:
+                    matching_folder = folder
+                    break
+            
+            if matching_folder:
+                requested_path = os.path.join(gallery_root, matching_folder)
+                doujin_id = matching_folder  # Update doujin_id to match actual folder name
+            else:
+                flash('Doujin not found', 'error')
+                return redirect(url_for('doujin_gallery'))
+        
+        if not os.path.isdir(requested_path):
+            flash('Invalid doujin path', 'error')
+            return redirect(url_for('doujin_gallery'))
+            
+        # Try to load metadata.json first, then fall back to info.json
+        info = {}
+        metadata_path = os.path.join(requested_path, 'metadata.json')
+        info_path = os.path.join(requested_path, 'info.json')
+        
+        try:
+            if os.path.exists(metadata_path):
+                with open(metadata_path, 'r', encoding='utf-8') as f:
+                    info = json.load(f)
+                    print("Successfully loaded metadata.json")
+            elif os.path.exists(info_path):
+                with open(info_path, 'r', encoding='utf-8') as f:
+                    info = json.load(f)
+                    print("Successfully loaded info.json")
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
+            app.logger.warning(f"Error reading metadata: {e}")
+        
+        # Get all image files and sort them naturally
+        def natural_key(string):
+            return [int(s) if s.isdigit() else s.lower() for s in re.split(r'(\d+)', string)]
+            
+        image_files = [f for f in os.listdir(requested_path) 
+                      if f.lower().endswith(('.jpg', '.jpeg', '.png', '.gif'))]
+        image_files.sort(key=natural_key)
+        
+        # Construct image paths relative to the doujin folder
+        images = [f"{doujin_id}/{img}" for img in image_files]
+        
+        # Parse folder name for additional metadata if needed
+        folder_metadata = parse_doujin_folder_name(doujin_id)
+        
+        # Combine metadata
+        title = info.get('title', folder_metadata.get('title', 'Untitled'))
+        
+        # If we have metadata.json or info.json data, use only that
+        if info:
+            # Get all tags from metadata
+            tags = []
+            
+            # Add main tags
+            if 'tag' in info:
+                tags.extend(info['tag'])
+            
+            # Add character tags if they aren't "Unknown"
+            if 'character' in info and info['character'] != ["Unknown"]:
+                tags.extend(info['character'])
+            
+            # Add parody tags if they aren't "Unknown"
+            if 'parody' in info and info['parody'] != ["Unknown"]:
+                tags.extend(info['parody'])
+            
+            # Add language tags
+            if 'language' in info:
+                tags.extend(info['language'])
+            
+            # Add category tags
+            if 'category' in info:
+                tags.extend(info['category'])
+        else:
+            # Only if we have no metadata file, fall back to folder name parsing
+            tags = folder_metadata.get('tags', [])
+        
+        # Convert to lowercase and remove duplicates while preserving order
+        seen = set()
+        cleaned_tags = []
+        for tag in tags:
+            tag = tag.lower().strip()
+            if tag and tag not in seen:
+                seen.add(tag)
+                cleaned_tags.append(tag)
+        tags = cleaned_tags
+        
+        artists = info.get('artists', folder_metadata.get('artists', []))
+        languages = info.get('languages', folder_metadata.get('languages', []))
+        categories = info.get('categories', folder_metadata.get('categories', []))
+        
+        # Clean up lists - ensure they're all lists and remove duplicates while preserving order
+        def clean_list(items):
+            if isinstance(items, str):
+                items = [items]
+            seen = set()
+            return [x for x in items if not (x in seen or seen.add(x))]
+        
+        tags = clean_list(tags)
+        artists = clean_list(artists)
+        languages = clean_list(languages)
+        categories = clean_list(categories)
+        
+        return render_template('view_doujin.html', 
+                             title=title,
+                             images=images,
+                             tags=tags,
+                             artists=artists,
+                             languages=languages,
+                             categories=categories,
+                             folder=doujin_id)
+    except Exception as e:
+        app.logger.error(f"Error viewing doujin: {e}")
+        flash('An error occurred', 'error')
+        return redirect(url_for('doujin_gallery'))
+    
+    # Load doujin info
+    info_path = os.path.join(requested_path, 'info.json')
+    try:
+        with open(info_path, 'r', encoding='utf-8') as f:
+            info = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError) as e:
+        app.logger.warning(f"Error reading info.json: {e}")
+        # Create basic info from folder name
+        folder_name = os.path.basename(requested_path)
+        folder_metadata = parse_doujin_folder_name(folder_name)
+        
+        # Get all image files
+        def natural_key(string):
+            return [int(s) if s.isdigit() else s.lower() for s in re.split(r'(\d+)', string)]
+        
+        image_files = [f for f in os.listdir(requested_path) 
+                     if f.lower().endswith(('.jpg', '.jpeg', '.png', '.gif'))]
+        image_files.sort(key=natural_key)
+        
+        info = {
+            'title': folder_metadata.get('title', 'Untitled'),
+            'pages': len(image_files),
+            'files': image_files,
+            'id': folder_name,
+            'url_safe_id': folder_name
+        }
+        
+        try:
+            with open(os.path.join(folder_path, 'info.json'), 'r') as f:
+                info.update(json.load(f))
+        except (FileNotFoundError, json.JSONDecodeError):
+            pass  # Use default info if no info.json exists
+            
+        # Generate image paths
+        images = [f"{doujin_id}/{file}" for file in info['files']]
+        
+        # Return the template with all metadata
+        return render_template('view_doujin.html', 
+                         title=info['title'],
+                         images=images,
+                         parody=info.get('parody', []),
+                         character=info.get('character', []),
+                         tags=info.get('tag', []),  # Use tag field for consistency
+                         artist=info.get('artist', []),
+                         group=info.get('group', []),
+                         language=info.get('language', ['english']),
+                         category=info.get('category', ['doujinshi']),
+                         favorite_counts=info.get('favorite_counts', 0),
+                         doujin_id=doujin_id)
+    except Exception as e:
+        app.logger.error(f"Error viewing doujin: {e}")
+        flash('An error occurred', 'error')
+        return redirect(url_for('doujin_gallery'))
+
+@app.route('/static/doujins/gallery/<path:folder>/<filename>')
+def serve_doujin_file(folder, filename):
+    """Custom handler for serving doujin files with long/complex paths"""
+    try:
+        # URL decode and normalize paths
+        folder = unquote(folder)
+        filename = unquote(filename)
+        
+        # Clean and normalize the paths
+        gallery_root = os.path.abspath(GALLERY_FOLDER)
+        requested_path = os.path.abspath(os.path.join(gallery_root, folder, filename))
+        gallery_root = os.path.abspath(gallery_root)
+        
+        # Security check: make sure the file is within the gallery folder
+        if not os.path.commonpath([gallery_root]) == os.path.commonpath([gallery_root, requested_path]):
+            app.logger.warning(f"Attempted access outside gallery folder: {requested_path}")
+            return "Access denied", 403
+            
+        # If path exists directly, serve it
+        if os.path.isfile(requested_path):
+            return send_file(requested_path, conditional=True)
+            
+        # Try to find the folder first
+        gallery_folders = os.listdir(gallery_root)
+        matching_folder = None
+        for f in gallery_folders:
+            if f == folder:
+                matching_folder = f
+                break
+        
+        if matching_folder:
+            folder_path = os.path.join(gallery_root, matching_folder)
+            # Now try to find the file in the folder
+            if os.path.isdir(folder_path):
+                # Try exact match first
+                exact_path = os.path.join(folder_path, filename)
+                if os.path.isfile(exact_path):
+                    return send_file(exact_path, conditional=True)
+                
+                # Try case-insensitive match
+                for f in os.listdir(folder_path):
+                    if f.lower() == filename.lower():
+                        return send_file(os.path.join(folder_path, f), conditional=True)
+        
+        app.logger.warning(f"File not found: {requested_path}")
+        return "File not found", 404
+    except Exception as e:
+        app.logger.error(f"Error serving file {folder}/{filename}: {e}")
+        return "Error serving file", 500
+
+# Initialize doujin favorite manager
+from database import DoujinFavoriteManager
+favorite_manager = DoujinFavoriteManager(db_manager)
+
+@app.route('/api/toggle-favorite', methods=['POST'])
+def toggle_favorite():
+    """Toggle favorite status for a doujin"""
+    try:
+        data = request.get_json()
+        if not data or 'doujin_id' not in data:
+            return jsonify({'success': False, 'error': 'Missing doujin_id'}), 400
+
+        doujin_id = data['doujin_id']
+        # Ensure the doujin_id is URL encoded
+        encoded_id = make_url_safe(doujin_id)
+        # For now, using a static user_id since we don't have user authentication
+        user_id = session.get('user_id', 'default_user')
+        
+        # Toggle favorite status with encoded ID
+        is_favorite = favorite_manager.toggle_favorite(encoded_id, user_id)
+        
+        return jsonify({
+            'success': True,
+            'is_favorite': is_favorite
+        })
+    except Exception as e:
+        print(f"Error toggling favorite: {str(e)}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+@app.route('/api/favorite-ids', methods=['GET'])
+@monitor_performance("get_favorite_ids")
+def get_favorite_ids():
+    """Get just the IDs of all favorite doujins for the current user."""
+    try:
+        db = getattr(g, 'db', None)
+        if not db:
+            return jsonify({'success': False, 'error': 'Database connection error'}), 500
+
+        # Get all favorites from the database using the current user ID
+        user_id = session.get('user_id', 'default_user')
+        favorite_ids = favorite_manager.get_favorites(user_id)
+        
+        # Return the list of favorite doujin IDs
+        return jsonify({
+            'success': True,
+            'favorites': favorite_ids
+        })
+
+    except Exception as e:
+        print(f"Error getting favorites: {e}")
+        return jsonify({
+            'success': False,
+            'error': str(e)
+        }), 500
+
+@app.route('/api/favorites', methods=['GET'])
+def get_favorites():
+    """Get all favorite doujins for the current user"""
+    try:
+        user_id = session.get('user_id', 'default_user')
+        favorite_ids = favorite_manager.get_favorites(user_id)
+        
+        # Get doujin info for all favorites
+        favorites = []
+        for doujin_id in favorite_ids:
+            try:
+                doujin = get_doujin_info(doujin_id)
+                if doujin:
+                    favorites.append(doujin)
+            except Exception as e:
+                print(f"Error getting doujin info for {doujin_id}: {str(e)}")
+        
+        return jsonify({
+            'success': True,
+            'favorites': favorites
+        })
+    except Exception as e:
+        print(f"Error getting favorites: {str(e)}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
+def get_doujin_info(folder_id, favorite_ids=None, include_favorite=True):
+    """Get doujin information with optional favorite status"""
+    try:
+        folder_path = os.path.join(GALLERY_FOLDER, folder_id)
+        if not os.path.isdir(folder_path):
+            return None
+            
+        # Initialize base info
+        info = {
+            'title': folder_id,
+            'id': folder_id,
+            'url_safe_id': folder_id,
+            'languages': ['Japanese'],
+            'artists': [],
+            'tag': []
+        }
+        
+        # Try to load info from json files
+        for metadata_file in ['metadata.json', 'info.json']:
+            metadata_path = os.path.join(folder_path, metadata_file)
+            try:
+                with open(metadata_path, 'r', encoding='utf-8') as f:
+                    loaded_info = json.load(f)
+                    info.update(loaded_info)
+                    break
+            except Exception:
+                continue
+                
+        # Helper function to ensure lists
+        def ensure_list(value):
+            if isinstance(value, str):
+                return [value]
+            return value if isinstance(value, list) else []
+        
+        # Standardize fields
+        info['languages'] = ensure_list(info.get('language', info.get('languages', ['Japanese'])))
+        info['artists'] = ensure_list(info.get('artist', info.get('artists', [])))
+        info['tag'] = ensure_list(info.get('tag', info.get('tags', [])))
+        info['title'] = info.get('title', folder_id)
+        
+        # Add favorite status based on context
+        if favorite_ids is not None:
+            info['is_favorite'] = make_url_safe(folder_id) in favorite_ids
+        elif include_favorite:
+            user_id = session.get('user_id', 'default_user')
+            encoded_id = make_url_safe(folder_id)
+            info['is_favorite'] = favorite_manager.is_favorite(encoded_id, user_id)
+        
+        # Count images in folder
+        image_files = [f for f in os.listdir(folder_path)
+                      if f.lower().endswith(('.jpg', '.jpeg', '.png', '.gif'))]
+        info['num_pages'] = len(image_files)
+        info['files'] = sorted(image_files)
+        
+        return info
+    except Exception as e:
+        print(f"Error getting doujin info for {folder_id}: {e}")
+        return None

@@ -1,0 +1,564 @@
+{% extends "base.html" %}
+
+{% block title %}Doujin Gallery{% endblock %}
+
+{% block head %}
+{{ super() }}
+<link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+<link href="{{ url_for('static', filename='css/doujin.css') }}" rel="stylesheet">
+<link href="{{ url_for('static', filename='css/tags.css') }}" rel="stylesheet">
+<style>
+/* Grid and card styles */
+#doujinGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 20px;
+    padding: 15px;
+    margin: 0;
+}
+
+.doujin-card {
+    background: #1a1a1a;
+    border-radius: 4px;
+    overflow: hidden;
+    transition: all 0.2s ease;
+}
+
+.doujin-card:hover {
+    transform: translateY(-2px);
+}
+
+/* Grid view styles */
+.doujin-card.grid-view {
+    display: block;
+}
+
+/* List view styles */
+.doujin-card.list-view {
+    display: flex;
+    height: 200px;
+}
+
+.doujin-card.list-view .thumb-container {
+    width: 141.4px;
+    height: 200px;
+    padding-bottom: 0;
+    flex-shrink: 0;
+}
+
+.doujin-card.list-view .card-body {
+    flex-grow: 1;
+    display: flex;
+    flex-direction: column;
+}
+
+.doujin-card.list-view .card-title {
+    font-size: 1.1rem;
+    margin-bottom: 1rem;
+}
+
+.thumb-container {
+    position: relative;
+    padding-bottom: 141.4%; /* Standard manga page ratio */
+    background: #2a2a2a;
+    overflow: hidden;
+}
+
+.thumb-container img {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    cursor: pointer;
+    object-fit: cover;
+    opacity: 0;
+    transition: opacity 0.3s ease-in-out;
+    background: #2a2a2a;
+    will-change: opacity;
+}
+
+.thumb-container img.loaded {
+    opacity: 1;
+}
+
+.thumb-container::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 30px;
+    height: 30px;
+    margin: -15px 0 0 -15px;
+    border: 3px solid rgba(255, 255, 255, 0.2);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+    z-index: 1;
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
+
+.thumb-container.loaded::before {
+    display: none;
+}
+
+
+
+.pages-badge {
+    position: absolute;
+    bottom: 8px;
+    right: 8px;
+    background: #007bff;
+    color: white;
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-size: 12px;
+}
+
+/* Header and search styles */
+.card {
+    background: #1a1a1a;
+    border: none;
+    border-radius: 4px;
+}
+
+.card-body {
+    padding: 15px;
+}
+
+.form-control:focus {
+    box-shadow: none;
+}
+
+/* Title and metadata */
+.card-title {
+    color: white;
+    font-size: 14px;
+    margin: 8px 0;
+    line-height: 1.2;
+}
+
+.text-muted {
+    color: #999 !important;
+    font-size: 12px;
+}
+
+/* Tag styles */
+.tag-badge {
+    font-size: 0.8rem;
+    margin: 2px;
+    padding: 3px 8px;
+    border-radius: 12px;
+    background: rgba(0,0,0,0.1);
+    display: inline-block;
+}
+
+.pages-badge {
+    position: absolute;
+    bottom: 10px;
+    right: 10px;
+    background: rgba(0,0,0,0.85);
+    color: white;
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-size: 0.8rem;
+    max-width: 80%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    backdrop-filter: blur(2px);
+}
+
+/* Metadata styling */
+.metadata-section {
+    display: flex;
+    align-items: flex-start;
+    margin-bottom: 0.5rem;
+    font-size: 0.9rem;
+}
+
+.tags-section {
+    display: none;  /* Hidden in grid view */
+}
+
+.list-view .tags-section {
+    display: flex;  /* Shown in list view */
+}
+
+.tags-container {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    flex: 1;
+}
+
+.list-view .card-body {
+    padding: 1rem;
+}
+
+.list-view .card-title {
+    white-space: normal;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.list-view .metadata-section {
+    margin-bottom: 0.75rem;
+}
+
+.flag-icon {
+            flex-shrink: 0;
+            font-size: 1rem;
+        }
+        
+        .card-title {
+            font-size: 0.9rem;
+            line-height: 1.2;
+            margin: 0;
+            color: #fff;
+        }
+</style>
+{% endblock head %}
+
+{% block content %}
+<!-- Doujin Viewer Overlay -->
+<div id="doujinViewerOverlay" class="position-fixed top-0 start-0 w-100 h-100" style="display: none; z-index: 9999; background: #000;">
+    <div id="viewerContent"></div>
+</div>
+
+<div class="container-fluid">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div class="d-flex align-items-center">
+            <h5 class="mb-0">
+                <i class="fas fa-book me-2"></i>
+                Doujin Gallery
+                <small class="text-muted ms-2">{{ doujins|length }} entries</small>
+            </h5>
+        </div>
+        <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#uploadModal">
+            <i class="fas fa-upload"></i> Upload New Doujin
+        </button>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-body p-2">
+            <div class="d-flex align-items-center gap-3">
+                <div class="flex-grow-1">
+                    <form method="GET" action="{{ url_for('doujin_gallery') }}" class="d-flex gap-2">
+                        <div class="input-group">
+                            <span class="input-group-text">
+                                <i class="fas fa-search"></i>
+                            </span>
+                            <input type="text" name="search" class="form-control form-control-sm" 
+                                   placeholder="Search (use space for multiple terms...)"
+                                   value="{{ search_query }}"
+                                   autocomplete="off">
+                            <select name="type" class="form-select form-select-sm" style="max-width: 150px;">
+                                <option value="title" {% if search_type == 'title' %}selected{% endif %}>Title</option>
+                                <option value="artist" {% if search_type == 'artist' %}selected{% endif %}>Artist</option>
+                                <option value="tag" {% if search_type == 'tag' %}selected{% endif %}>Tag</option>
+                                <option value="character" {% if search_type == 'character' %}selected{% endif %}>Character</option>
+                                <option value="parody" {% if search_type == 'parody' %}selected{% endif %}>Parody</option>
+                                <option value="language" {% if search_type == 'language' %}selected{% endif %}>Language</option>
+                                <option value="category" {% if search_type == 'category' %}selected{% endif %}>Category</option>
+                            </select>
+                            <button class="btn btn-primary btn-sm" type="submit">
+                                <i class="fas fa-search"></i>
+                            </button>
+                            {% if search_query %}
+                            <a href="{{ url_for('doujin_gallery') }}" class="btn btn-outline-secondary btn-sm">
+                                <i class="fas fa-times"></i>
+                            </a>
+                            {% endif %}
+                        </div>
+                    </form>
+                </div>
+                <select id="sortBy" class="form-select form-select-sm" style="width: auto;">
+                    <option value="newest">Sort by Newest</option>
+                    <option value="oldest">Sort by Oldest</option>
+                    <option value="title">Sort by Title (A-Z)</option>
+                    <option value="title-desc">Sort by Title (Z-A)</option>
+                    <option value="pages">Sort by Pages (Most)</option>
+                    <option value="pages-asc">Sort by Pages (Least)</option>
+                </select>
+                <button class="btn btn-outline-secondary btn-sm" id="toggleView">
+                    <i class="fas fa-th-large"></i>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div id="doujinGrid">
+        {% for doujin in doujins %}
+        <div class="doujin-card doujin-item" onclick="viewDoujin('{{ doujin.url_safe_id }}')" data-id="{{ doujin.url_safe_id }}">
+            <div class="thumb-container">
+                {#
+                  IMPORTANT: doujin.url_safe_id must be the RAW, UNENCODED folder name as it appears on disk.
+                  Do NOT pre-encode or sanitize it in Python. Let url_for handle encoding.
+                  Dynamically select the first available image file (001.jpg, 01.jpg, etc.)
+                #}
+                {% set cover_candidates = ['001.jpg', '01.jpg', '1.jpg', 'cover.jpg'] %}
+                {% set cover_file = None %}
+                {% for f in cover_candidates %}
+                  {% if not cover_file and f in doujin.files %}
+                    {% set cover_file = f %}
+                  {% endif %}
+                {% endfor %}
+                {% if not cover_file and doujin.files %}
+                  {% set cover_file = doujin.files[0] %}
+                {% endif %}
+                {% set image_url = url_for('serve_doujin_file', folder=doujin.folder, filename=cover_file) %}
+                <img src="{{ image_url }}" 
+                     alt="{{ doujin.title }}"
+                     loading="lazy"
+                     decoding="async"
+                     onload="this.classList.add('loaded'); this.parentElement.classList.add('loaded');"
+                     onerror="this.src='{{ url_for('static', filename='doujins/placeholder.jpg') }}'; return true;"
+                     class="thumbnail-img">
+            </div>
+            <div class="card-body p-2">
+                <div class="d-flex align-items-center gap-2 mb-1">
+                    <!-- Languages -->
+                    <div class="d-flex align-items-center gap-1">
+                        {% for language in doujin.languages %}
+                            <span class="flag-icon" title="{{ language }}">
+                                {% if language.lower() == 'english' %}🇺🇸
+                                {% elif language.lower() == 'japanese' %}🇯🇵
+                                {% else %}🇨🇳
+                                {% endif %}
+                            </span>
+                        {% endfor %}
+                    </div>
+                    <!-- Title -->
+                    <h6 class="card-title text-truncate m-0 flex-grow-1">{{ doujin.title }}</h6>
+                </div>
+
+                <!-- Artist Info -->
+                {% if doujin.artists %}
+                <div class="metadata-section d-flex align-items-center">
+                    <i class="fas fa-user text-muted me-2"></i>
+                    <span class="text-muted text-truncate">{{ doujin.artists|join(', ') }}</span>
+                </div>
+                {% endif %}
+
+                <!-- Tags -->
+                {% if doujin.tag %}
+                <div class="metadata-section tags-section">
+                    <i class="fas fa-tags text-muted me-2"></i>
+                    <div class="tags-container">
+                        {% for tag in doujin.tag %}
+                            <span class="tag-badge">{{ tag }}</span>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+
+<!-- Upload Modal -->
+<div class="modal fade" id="uploadModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content bg-dark text-light">
+            <div class="modal-header border-secondary">
+                <h5 class="modal-title">Upload New Doujin</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <form action="{{ url_for('upload_doujin') }}" method="POST" enctype="multipart/form-data" id="uploadForm">
+                    <div class="mb-3">
+                        <label for="title" class="form-label">Title</label>
+                        <input type="text" class="form-control bg-dark text-light border-secondary" id="title" name="title" required>
+                    </div>
+                    <div class="mb-3">
+                        <label for="archive" class="form-label">Archive File (ZIP)</label>
+                        <input type="file" class="form-control bg-dark text-light border-secondary" id="archive" name="archive" 
+                               accept=".zip,.cbz" required>
+                        <div class="form-text text-light opacity-75">
+                            Supported formats: ZIP, CBZ<br>
+                            Maximum size: 100MB
+                        </div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="tags" class="form-label">Tags</label>
+                        <input type="text" class="form-control bg-dark text-light border-secondary" id="tags" name="tags" 
+                               placeholder="tag1, tag2, tag3">
+                        <div class="form-text text-light opacity-75">Separate tags with commas</div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="artists" class="form-label">Artists</label>
+                        <input type="text" class="form-control bg-dark text-light border-secondary" id="artists" name="artists" 
+                               placeholder="artist1, artist2">
+                        <div class="form-text text-light opacity-75">Separate multiple artists with commas</div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="languages" class="form-label">Languages</label>
+                        <input type="text" class="form-control bg-dark text-light border-secondary" id="languages" name="languages" 
+                               placeholder="english, japanese" list="languagesList">
+                        <datalist id="languagesList">
+                            {% for lang in languages %}
+                            <option value="{{ lang }}">
+                            {% endfor %}
+                        </datalist>
+                        <div class="form-text text-light opacity-75">Common languages: {{ languages|join(', ') }}</div>
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer border-secondary">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="submit" form="uploadForm" class="btn btn-primary">Upload</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Progress Modal -->
+<div class="modal fade" id="progressModal" data-bs-backdrop="static">
+    <div class="modal-dialog">
+        <div class="modal-content bg-dark text-light">
+            <div class="modal-body text-center">
+                <div class="spinner-border mb-3" role="status"></div>
+                <h5 class="upload-status">Processing upload...</h5>
+                <div class="progress">
+                    <div class="progress-bar" role="progressbar" style="width: 0%"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock content %}
+
+{% block scripts %}
+<script>
+// Debug logging utility
+function debugLog(context, message, data = null) {
+    const timestamp = new Date().toISOString();
+    console.log(`[${timestamp}] [${context}] ${message}`, data || '');
+}
+
+// Main functions
+function viewDoujin(id) {
+    if (!id) return;
+    window.location.href = `/doujins/${encodeURIComponent(id)}`;
+}
+
+// Application state management
+let gridView = 'grid';
+
+// Handle all DOM events
+document.addEventListener('DOMContentLoaded', function() {
+    // Initialize state
+    gridView = localStorage.getItem('doujinGridView') || 'grid';
+    
+    // Get main elements
+    const doujinGrid = document.getElementById('doujinGrid');
+    const sortBy = document.getElementById('sortBy');
+    const toggleView = document.getElementById('toggleView');
+    
+    // Exit if not on gallery page
+    if (!doujinGrid) return;
+    
+    // Initialize view
+    updateViewMode(gridView);
+    
+    // Set up event listeners
+    if (sortBy) {
+        sortBy.addEventListener('change', () => sortDoujins(doujinGrid, sortBy.value));
+    }
+    
+    if (toggleView) {
+        toggleView.addEventListener('click', () => {
+            gridView = gridView === 'grid' ? 'list' : 'grid';
+            localStorage.setItem('doujinGridView', gridView);
+            updateViewMode(gridView);
+        });
+    }
+
+    // Initialize tooltips if Bootstrap is available
+    if (typeof bootstrap !== 'undefined') {
+        const tooltips = document.querySelectorAll('[data-bs-toggle="tooltip"]');
+        tooltips.forEach(el => new bootstrap.Tooltip(el));
+    }
+});
+
+// View mode functions
+function updateViewMode(mode) {
+    debugLog('updateViewMode', 'Function called', { mode });
+    
+    const doujinGrid = document.getElementById('doujinGrid');
+    const toggleView = document.getElementById('toggleView');
+    
+    if (!doujinGrid) {
+        debugLog('updateViewMode', 'Grid not found');
+        return;
+    }
+    
+    // Update grid layout
+    if (mode === 'grid') {
+        doujinGrid.style.display = 'grid';
+        doujinGrid.style.gridTemplateColumns = 'repeat(auto-fill, minmax(250px, 1fr))';
+    } else {
+        doujinGrid.style.display = 'flex';
+        doujinGrid.style.flexDirection = 'column';
+        doujinGrid.style.gap = '15px';
+    }
+    
+    // Update items
+    const items = Array.from(doujinGrid.getElementsByClassName('doujin-item'));
+    items.forEach(item => {
+        item.classList.remove(mode === 'grid' ? 'list-view' : 'grid-view');
+        item.classList.add(mode === 'grid' ? 'grid-view' : 'list-view');
+    });
+    
+    // Update toggle button icon
+    if (toggleView) {
+        const icon = toggleView.querySelector('i');
+        if (icon) {
+            icon.className = mode === 'grid' ? 'fas fa-list' : 'fas fa-th-large';
+        }
+    }
+
+    debugLog('updateViewMode', 'View mode updated', { 
+        mode, 
+        itemCount: items.length 
+    });
+}
+
+function sortDoujins(grid, sortValue) {
+    if (!grid || !sortValue) {
+        debugLog('sortDoujins', 'Missing parameters', { gridExists: !!grid, sortValue });
+        return;
+    }
+    
+    const items = Array.from(grid.getElementsByClassName('doujin-item'));
+    debugLog('sortDoujins', 'Starting sort', { itemCount: items.length, sortValue });
+    
+    items.sort((a, b) => {
+        const titleA = a.querySelector('.card-title')?.textContent?.trim() || '';
+        const titleB = b.querySelector('.card-title')?.textContent?.trim() || '';
+        
+        switch (sortValue) {
+            case 'title':
+                return titleA.localeCompare(titleB);
+            case 'title-desc':
+                return titleB.localeCompare(titleA);
+            default:
+                return 0;
+        }
+    });
+    
+    // Re-append sorted items
+    items.forEach(item => grid.appendChild(item));
+    debugLog('sortDoujins', 'Sort completed');
+}
+</script>
+{% endblock scripts %}

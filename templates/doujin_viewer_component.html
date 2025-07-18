@@ -1,0 +1,318 @@
+{# This is a partial template for the doujin viewer overlay #}
+<div id="doujinViewer" style="display: none;">
+    <style>
+        #doujinViewer {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 9999;
+            background: #000;
+            color: #fff;
+            opacity: 0;
+            transition: opacity 0.3s ease;
+            display: flex;
+            flex-direction: column;
+        }
+
+        #doujinViewer.active {
+            opacity: 1;
+        }
+
+        .viewer-header {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            background: rgba(0, 0, 0, 0.8);
+            z-index: 100;
+            padding: 15px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+        }
+
+        .close-button {
+            background: none;
+            border: none;
+            color: #fff;
+            font-size: 24px;
+            cursor: pointer;
+            padding: 5px;
+            margin: -5px;
+            opacity: 0.7;
+            transition: opacity 0.2s;
+        }
+
+        .close-button:hover {
+            opacity: 1;
+        }
+
+        #imageViewer {
+            flex: 1;
+            position: relative;
+            margin-top: 60px;
+            margin-bottom: 60px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+
+        .image-container {
+            display: none;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .image-container.active {
+            display: flex;
+        }
+
+        .doujin-image {
+            max-width: 95vw;
+            max-height: calc(100vh - 140px);
+            object-fit: contain;
+            pointer-events: none;
+            user-select: none;
+        }
+
+        .viewer-controls {
+            position: fixed;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: 70px;
+            background: rgba(0, 0, 0, 0.8);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            backdrop-filter: blur(10px);
+        }
+
+        .control-group {
+            display: flex;
+            gap: 15px;
+            align-items: center;
+            background: rgba(255, 255, 255, 0.1);
+            padding: 10px 20px;
+            border-radius: 8px;
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.3);
+        }
+
+        .control-button {
+            background: rgba(255, 255, 255, 0.1);
+            border: none;
+            color: #fff;
+            padding: 8px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: background-color 0.2s;
+            font-size: 14px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .control-button:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+
+        .page-counter {
+            background: rgba(255, 255, 255, 0.1);
+            padding: 8px 16px;
+            border-radius: 6px;
+            font-size: 14px;
+            min-width: 100px;
+            text-align: center;
+        }
+
+        .nav-hint {
+            position: fixed;
+            top: 50%;
+            transform: translateY(-50%);
+            background: rgba(0, 0, 0, 0.3);
+            color: white;
+            padding: 40px 15px;
+            cursor: pointer;
+            opacity: 0;
+            transition: opacity 0.3s;
+            z-index: 90;
+        }
+
+        .nav-hint:hover {
+            opacity: 1 !important;
+            background: rgba(0, 0, 0, 0.6);
+        }
+
+        .nav-hint.prev { left: 0; border-radius: 0 5px 5px 0; }
+        .nav-hint.next { right: 0; border-radius: 5px 0 0 5px; }
+
+        .tags {
+            margin-top: 10px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+        }
+
+        .tag {
+            background: rgba(255, 255, 255, 0.1);
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 12px;
+        }
+    </style>
+
+    <div class="viewer-header">
+        <div>
+            <h2 style="margin: 0; font-size: 1.2rem;">{{ title }}</h2>
+            {% if tags %}
+            <div class="tags">
+                {% for tag in tags %}
+                <span class="tag">{{ tag }}</span>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+        <button class="close-button" onclick="closeViewer()">
+            <i class="fas fa-times"></i>
+        </button>
+    </div>
+
+    <div id="imageViewer">
+        {% for image in images %}
+        <div class="image-container {% if loop.index == 1 %}active{% endif %}" id="page-{{ loop.index }}">
+            <img src="{{ url_for('static', filename='doujins/gallery/' + image) }}" 
+                 alt="Page {{ loop.index }}"
+                 class="doujin-image"
+                 {% if loop.index > 2 %}loading="lazy"{% endif %}>
+        </div>
+        {% endfor %}
+        
+        <div class="nav-hint prev">
+            <i class="fas fa-chevron-left fa-2x"></i>
+        </div>
+        <div class="nav-hint next">
+            <i class="fas fa-chevron-right fa-2x"></i>
+        </div>
+    </div>
+
+    <div class="viewer-controls">
+        <div class="control-group">
+            <button class="control-button" id="prevPage">
+                <i class="fas fa-chevron-left"></i>
+                Previous
+            </button>
+            <div class="page-counter">
+                <span id="currentPage">1</span> / <span id="totalPages">{{ images|length }}</span>
+            </div>
+            <button class="control-button" id="nextPage">
+                Next
+                <i class="fas fa-chevron-right"></i>
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const viewer = document.getElementById('doujinViewer');
+    const prevBtn = document.getElementById('prevPage');
+    const nextBtn = document.getElementById('nextPage');
+    const prevHint = document.querySelector('.nav-hint.prev');
+    const nextHint = document.querySelector('.nav-hint.next');
+    const currentPageSpan = document.getElementById('currentPage');
+    const totalPages = {{ images|length }};
+    let currentPage = 1;
+
+    function showPage(pageNum) {
+        document.querySelectorAll('.image-container').forEach(container => {
+            container.style.display = 'none';
+            container.classList.remove('active');
+        });
+        
+        const page = document.getElementById(`page-${pageNum}`);
+        if (page) {
+            page.style.display = 'flex';
+            page.classList.add('active');
+            currentPage = pageNum;
+            currentPageSpan.textContent = pageNum;
+
+            if (pageNum < totalPages) {
+                const nextImage = document.getElementById(`page-${pageNum + 1}`)?.querySelector('img');
+                if (nextImage && nextImage.loading !== 'eager') {
+                    nextImage.loading = 'eager';
+                }
+            }
+        }
+    }
+
+    function goToPrevPage() {
+        if (currentPage > 1) {
+            showPage(currentPage - 1);
+        }
+    }
+
+    function goToNextPage() {
+        if (currentPage < totalPages) {
+            showPage(currentPage + 1);
+        }
+    }
+
+    prevBtn.addEventListener('click', goToPrevPage);
+    nextBtn.addEventListener('click', goToNextPage);
+    prevHint.addEventListener('click', goToPrevPage);
+    nextHint.addEventListener('click', goToNextPage);
+
+    document.addEventListener('keydown', function(e) {
+        if (!viewer.classList.contains('active')) return;
+        
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+            goToPrevPage();
+            e.preventDefault();
+        } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+            goToNextPage();
+            e.preventDefault();
+        } else if (e.key === 'Escape') {
+            closeViewer();
+            e.preventDefault();
+        }
+    });
+
+    let timeout;
+    viewer.addEventListener('mousemove', function() {
+        document.querySelectorAll('.nav-hint').forEach(hint => {
+            hint.style.opacity = '0.5';
+        });
+        
+        clearTimeout(timeout);
+        timeout = setTimeout(() => {
+            document.querySelectorAll('.nav-hint').forEach(hint => {
+                hint.style.opacity = '0';
+            });
+        }, 2000);
+    });
+
+    window.openViewer = function() {
+        viewer.style.display = 'flex';
+        setTimeout(() => viewer.classList.add('active'), 10);
+        showPage(1);
+        document.body.style.overflow = 'hidden';
+    };
+
+    window.closeViewer = function() {
+        viewer.classList.remove('active');
+        setTimeout(() => {
+            viewer.style.display = 'none';
+            document.body.style.overflow = '';
+        }, 300);
+    };
+});
+</script>

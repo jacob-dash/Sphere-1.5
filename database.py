@@ -59,6 +59,132 @@ class UserSession:
     created_at: datetime
     last_activity: datetime
 
+@dataclass
+class DoujinFavorite:
+    """Doujin favorite model"""
+    doujin_id: str
+    user_id: str
+    created_at: datetime = None
+
+    def __post_init__(self):
+        if self.created_at is None:
+            self.created_at = datetime.now()
+
+class DoujinFavoriteManager:
+    """Manages doujin favorites in the database"""
+    def __init__(self, db_manager):
+        self.db = db_manager
+        self._init_table()
+
+    def _init_table(self):
+        """Initialize the favorites table if it doesn't exist"""
+        conn = self.db.get_connection()
+        try:
+            cur = conn.cursor()
+            try:
+                if self.db.db_type == 'postgresql':
+                    cur.execute("""
+                        CREATE TABLE IF NOT EXISTS doujin_favorites (
+                            doujin_id TEXT NOT NULL,
+                            user_id TEXT NOT NULL,
+                            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                            PRIMARY KEY (doujin_id, user_id)
+                        )
+                    """)
+                else:
+                    # SQLite version
+                    cur.execute("""
+                        CREATE TABLE IF NOT EXISTS doujin_favorites (
+                            doujin_id TEXT NOT NULL,
+                            user_id TEXT NOT NULL,
+                            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                            PRIMARY KEY (doujin_id, user_id)
+                        )
+                    """)
+                conn.commit()
+            finally:
+                cur.close()
+        finally:
+            self.db.release_connection(conn)
+
+    def toggle_favorite(self, doujin_id: str, user_id: str) -> bool:
+        """Toggle favorite status for a doujin. Returns True if now favorited, False if unfavorited."""
+        conn = self.db.get_connection()
+        try:
+            cur = conn.cursor()
+            try:
+                placeholder = '%s' if self.db.db_type == 'postgresql' else '?'
+                # Check if favorite exists
+                cur.execute(f"""
+                    SELECT 1 FROM doujin_favorites 
+                    WHERE doujin_id = {placeholder} AND user_id = {placeholder}
+                """, (doujin_id, user_id))
+                exists = cur.fetchone() is not None
+
+                if exists:
+                    # Remove favorite
+                    cur.execute(f"""
+                        DELETE FROM doujin_favorites 
+                        WHERE doujin_id = {placeholder} AND user_id = {placeholder}
+                    """, (doujin_id, user_id))
+                    favorited = False
+                else:
+                    # Add favorite
+                    cur.execute(f"""
+                        INSERT INTO doujin_favorites (doujin_id, user_id) 
+                        VALUES ({placeholder}, {placeholder})
+                    """, (doujin_id, user_id))
+                    favorited = True
+                
+                conn.commit()
+                return favorited
+            except Exception as e:
+                print(f"Database error in toggle_favorite: {e}")
+                conn.rollback()
+                raise
+            finally:
+                cur.close()
+        finally:
+            self.db.release_connection(conn)
+
+    def is_favorite(self, doujin_id: str, user_id: str) -> bool:
+        """Check if a doujin is favorited by a user"""
+        conn = self.db.get_connection()
+        try:
+            cur = conn.cursor()
+            try:
+                placeholder = '%s' if self.db.db_type == 'postgresql' else '?'
+                cur.execute(f"""
+                    SELECT 1 FROM doujin_favorites 
+                    WHERE doujin_id = {placeholder} AND user_id = {placeholder}
+                """, (doujin_id, user_id))
+                return cur.fetchone() is not None
+            except Exception as e:
+                print(f"Database error in is_favorite: {e}")
+                return False
+            finally:
+                cur.close()
+        finally:
+            self.db.release_connection(conn)
+
+    def get_favorites(self, user_id: str) -> List[str]:
+        """Get all favorite doujin IDs for a user"""
+        conn = self.db.get_connection()
+        try:
+            cur = conn.cursor()
+            try:
+                placeholder = '%s' if self.db.db_type == 'postgresql' else '?'
+                cur.execute(f"""
+                    SELECT doujin_id FROM doujin_favorites 
+                    WHERE user_id = {placeholder}
+                    ORDER BY created_at DESC
+                """, (user_id,))
+                return [row[0] for row in cur.fetchall()]
+            finally:
+                cur.close()
+        finally:
+            self.db.release_connection(conn)
+
 class DatabaseManager:
     """High-performance database manager with PostgreSQL support"""
     
@@ -75,14 +201,12 @@ class DatabaseManager:
         self.pool_lock = threading.Lock()
         self.max_connections = getattr(Config, 'MAX_CONNECTIONS', 10)
         self._init_database()
-    
+
     def _detect_database_type(self) -> str:
         """Detect which database to use"""
-        # Try PostgreSQL first if available
         if POSTGRESQL_AVAILABLE:
             db_url = getattr(Config, 'DATABASE_URL', os.getenv('DATABASE_URL'))
             if db_url:
-                # Test if we can connect
                 try:
                     import psycopg2
                     test_conn = psycopg2.connect(db_url)
@@ -91,9 +215,76 @@ class DatabaseManager:
                 except Exception as e:
                     print(f"⚠️  PostgreSQL connection failed: {e}")
                     print("   Falling back to SQLite...")
-        
         return 'sqlite'
-    
+
+    def get_connection(self):
+        """Get a database connection from the pool"""
+        with self.pool_lock:
+            if self.connection_pool:
+                return self.connection_pool.pop()
+            
+            try:
+                if self.db_type == 'postgresql':
+                    db_url = getattr(Config, 'DATABASE_URL', os.getenv('DATABASE_URL'))
+                    conn = psycopg2.connect(db_url)
+                else:
+                    db_path = getattr(Config, 'SQLITE_PATH', 'anime_cache.db')
+                    conn = sqlite3.connect(db_path)
+                    conn.row_factory = sqlite3.Row
+                return conn
+            except Exception as e:
+                print(f"Error creating database connection: {e}")
+                raise
+
+    def release_connection(self, conn):
+        """Release a connection back to the pool"""
+        if conn is None:
+            return
+            
+        try:
+            if hasattr(conn, 'rollback'):
+                conn.rollback()
+            
+            with self.pool_lock:
+                if len(self.connection_pool) < self.max_connections:
+                    self.connection_pool.append(conn)
+                else:
+                    if hasattr(conn, 'close'):
+                        conn.close()
+        except Exception as e:
+            print(f"Error releasing connection: {e}")
+            try:
+                if hasattr(conn, 'close'):
+                    conn.close()
+            except:
+                pass
+
+    def cleanup_connections(self):
+        """Clean up all pooled connections"""
+        with self.pool_lock:
+            while self.connection_pool:
+                conn = self.connection_pool.pop()
+                try:
+                    if hasattr(conn, 'close'):
+                        conn.close()
+                except Exception as e:
+                    print(f"Error closing connection during cleanup: {e}")
+
+    @contextmanager
+    def get_db_cursor(self):
+        """Get a database cursor using a context manager"""
+        conn = self.get_connection()
+        try:
+            cursor = conn.cursor()
+            yield cursor
+            conn.commit()
+        except:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+            self.release_connection(conn)
+
     def _init_database(self):
         """Initialize database and create tables"""
         if self.db_type == 'postgresql':
@@ -143,6 +334,16 @@ class DatabaseManager:
                         expires_at TIMESTAMP NOT NULL,
                         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                         last_activity TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
+                
+                # Doujin favorites table
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS doujin_favorites (
+                        doujin_id TEXT NOT NULL,
+                        user_id TEXT NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        PRIMARY KEY (doujin_id, user_id)
                     )
                 """)
                 
@@ -199,6 +400,16 @@ class DatabaseManager:
                 )
             """)
             
+            # Doujin favorites table
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS doujin_favorites (
+                    doujin_id TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (doujin_id, user_id)
+                )
+            """)
+            
             # Indexes
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_cache_expires ON cache_entries(expires_at)")
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_metrics_endpoint ON performance_metrics(endpoint)")
@@ -206,55 +417,6 @@ class DatabaseManager:
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_user ON user_sessions(user_id)")
             
             conn.commit()
-    
-    @contextmanager
-    def get_connection(self):
-        """Get database connection with proper thread handling"""
-        if self.db_type == 'postgresql':
-            # PostgreSQL can handle connection pooling across threads
-            conn = None
-            try:
-                with self.pool_lock:
-                    if self.connection_pool:
-                        conn = self.connection_pool.pop()
-                    else:
-                        conn = self._create_connection()
-                
-                yield conn
-                
-            finally:
-                if conn:
-                    with self.pool_lock:
-                        if len(self.connection_pool) < self.max_connections:
-                            self.connection_pool.append(conn)
-                        else:
-                            conn.close()
-        else:
-            # SQLite requires thread-local connections
-            if not hasattr(thread_local, 'connection') or thread_local.connection is None:
-                thread_local.connection = self._create_connection()
-            
-            yield thread_local.connection
-    
-    def _create_connection(self):
-        """Create new database connection"""
-        if self.db_type == 'postgresql':
-            return psycopg2.connect(self.db_url, cursor_factory=RealDictCursor)
-        else:
-            # SQLite with thread-safe settings
-            conn = sqlite3.connect(
-                self.db_path, 
-                timeout=30.0, 
-                check_same_thread=False,  # Allow usage across threads
-                isolation_level=None  # Autocommit mode
-            )
-            conn.row_factory = sqlite3.Row
-            # Enable WAL mode for better concurrency
-            conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("PRAGMA synchronous=NORMAL")
-            conn.execute("PRAGMA cache_size=10000")
-            conn.execute("PRAGMA temp_store=MEMORY")
-            return conn
     
     # Cache operations
     def cache_get(self, key: str) -> Optional[Any]:
@@ -606,6 +768,3 @@ class DatabaseManager:
     def set_cache(self, key: str, value: Any, ttl: int = 3600):
         """Alias for cache_set for compatibility"""
         return self.cache_set(key, value, ttl)
-
-# Global database manager instance
-db_manager = DatabaseManager()
