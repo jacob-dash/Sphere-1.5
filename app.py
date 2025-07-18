@@ -1,17 +1,5 @@
-
-from config import Config
-from flask import Flask, render_template, jsonify, request, redirect, url_for, session, make_response, g, flash, send_file, send_from_directory
-app = Flask(__name__)
-app.secret_key = Config.SECRET_KEY
-
-# Custom route to serve gallery images with special characters in folder names
-@app.route('/gallery_image/<path:folder>/<filename>')
-def serve_gallery_image(folder, filename):
-    gallery_folder = os.path.join(app.root_path, 'static', 'doujins', 'gallery')
-    return send_from_directory(os.path.join(gallery_folder, folder), filename)
-from flask import Flask, render_template, jsonify, request, redirect, url_for, session, make_response, g, flash, send_file
-import json
 import os
+import json
 import concurrent.futures
 import threading
 import time
@@ -19,16 +7,103 @@ import random
 import glob
 import hashlib
 from datetime import datetime, timedelta
-from flask import send_file
+from flask import Flask, render_template, jsonify, request, redirect, url_for, session, make_response, g, flash, send_file, send_from_directory
+from flask_cors import CORS
 from werkzeug.utils import secure_filename
 from PIL import Image
 import shutil
+from config import Config
+from main import MyAnimeListOAuth
 from main import MyAnimeListOAuth, load_saved_tokens
 import zipfile
 import magic
 import io
 import re
 from urllib.parse import unquote
+
+
+
+app = Flask(__name__)
+app.secret_key = Config.SECRET_KEY
+CORS(app, resources={r"/api/*": {"origins": "*"}})
+
+# --- API endpoint to get all favorites ---
+@app.route('/api/favorites', methods=['GET'])
+def api_get_favorites():
+    """Return the list of favorite doujin folder names as JSON (matches doujin_favorites.json)."""
+    favs = list(load_favorites())
+    response = jsonify({'success': True, 'favorites': favs})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+import os
+import json
+import concurrent.futures
+import threading
+import time
+import random
+import glob
+import hashlib
+from datetime import datetime, timedelta
+from flask import Flask, render_template, jsonify, request, redirect, url_for, session, make_response, g, flash, send_file, send_from_directory
+from flask_cors import CORS
+from werkzeug.utils import secure_filename
+from PIL import Image
+import shutil
+from config import Config
+from main import MyAnimeListOAuth
+from main import MyAnimeListOAuth, load_saved_tokens
+import zipfile
+import magic
+import io
+import re
+from urllib.parse import unquote
+
+
+
+app = Flask(__name__)
+app.secret_key = Config.SECRET_KEY
+CORS(app, resources={r"/api/*": {"origins": "*"}})
+
+# --- Favorite persistence ---
+FAVORITES_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'doujin_favorites.json')
+
+def load_favorites():
+    try:
+        print(f"[DEBUG] Loading favorites from: {FAVORITES_JSON}")
+        with open(FAVORITES_JSON, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+            print(f"[DEBUG] Loaded favorites content: {data}")
+            return set(data)
+    except Exception as e:
+        print(f"[DEBUG] Failed to load favorites: {e}")
+        return set()
+
+def save_favorites(favs):
+    try:
+        with open(FAVORITES_JSON, 'w', encoding='utf-8') as f:
+            json.dump(sorted(list(favs)), f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print(f"Error saving favorites: {e}")
+
+@app.route('/api/favorite', methods=['POST'])
+def api_toggle_favorite():
+    data = request.get_json()
+    if not data or 'doujin_id' not in data:
+        return jsonify({'success': False, 'error': 'Missing doujin_id'}), 400
+    doujin_id = data['doujin_id']
+    favs = load_favorites()
+    if doujin_id in favs:
+        favs.remove(doujin_id)
+        is_favorite = False
+    else:
+        favs.add(doujin_id)
+        is_favorite = True
+    save_favorites(favs)
+    return jsonify({'success': True, 'is_favorite': is_favorite})
+
+# Custom route to serve gallery images with special characters in folder names
+
+# ...existing code continues...
 
 # Import optimization modules
 
@@ -72,10 +147,9 @@ try:
 except ImportError:
     DATABASE_AVAILABLE = False
 
+
 from async_utils import search_debouncer, background_task_manager, lazy_loader
 
-app = Flask(__name__)
-app.secret_key = Config.SECRET_KEY
 
 # Initialize optimization middleware
 compression = CompressionMiddleware(app)
@@ -1865,33 +1939,29 @@ def doujin_gallery():
     """Display the doujin gallery page with optional search functionality"""
     doujins = []
     search_query = request.args.get('search', '').lower()
-    search_type = request.args.get('type', 'title')  # title, artist, or tag
-    show_favorites = request.args.get('favorites', '').lower() == 'true'
+    search_type = request.args.get('type', 'title')  # title, artist, tag, character, etc.
+    show_favorites = search_type == 'favorites'
+    favorites_set = load_favorites()
     user_id = session.get('user_id', 'default_user')
-    
+
     try:
-        # Always get user's favorites to properly display favorite status
-        favorite_ids = favorite_manager.get_favorites(user_id)
-        
-        # Get and sort all folders
+        favorite_ids = favorites_set
         if os.path.exists(GALLERY_FOLDER):
             folders = sorted(os.listdir(GALLERY_FOLDER))
         else:
             folders = []
             os.makedirs(GALLERY_FOLDER, exist_ok=True)
-        
+
         for folder in folders:
             folder_path = os.path.join(GALLERY_FOLDER, folder)
             if not os.path.isdir(folder_path):
                 continue
-                
-            # Get doujin info with favorite status
+
             doujin_info = get_doujin_info(folder, favorite_ids)
+            doujin_info['is_favorite'] = doujin_info.get('id') in favorites_set
             if not doujin_info:
                 continue
 
-
-            # Only include if folder exists and at least one image file exists (e.g., 01.jpg)
             folder_path = os.path.join(GALLERY_FOLDER, folder)
             if not os.path.isdir(folder_path):
                 continue
@@ -1902,37 +1972,44 @@ def doujin_gallery():
             if not has_image:
                 continue
 
-            # Skip if we're showing only favorites and this isn't one
+            # Only show favorites if filter is active
             if show_favorites and not doujin_info.get('is_favorite', False):
                 continue
 
-            # Add basic metadata if not present
             if 'title' not in doujin_info:
                 doujin_info['title'] = folder
 
-            # Apply search filters if present
-            if search_query:
+            # If search type is favorites, ignore search_query
+            if not show_favorites and search_query:
                 if search_type == 'title' and search_query not in doujin_info['title'].lower():
                     continue
                 elif search_type == 'artist' and not any(search_query in artist.lower() for artist in doujin_info.get('artists', [])):
                     continue
                 elif search_type == 'tag' and not any(search_query in tag.lower() for tag in doujin_info.get('tag', [])):
                     continue
+                elif search_type == 'character' and not any(search_query in character.lower() for character in doujin_info.get('character', [])):
+                    continue
+                elif search_type == 'parody' and not any(search_query in parody.lower() for parody in doujin_info.get('parody', [])):
+                    continue
+                elif search_type == 'language' and not any(search_query in language.lower() for language in doujin_info.get('language', [])):
+                    continue
+                elif search_type == 'category' and not any(search_query in category.lower() for category in doujin_info.get('category', [])):
+                    continue
 
-            # Ensure the raw folder name is available for URL generation
             doujin_info['folder'] = folder
             doujins.append(doujin_info)
-            
+
     except Exception as e:
         print(f"Error loading gallery: {e}")
-        
-    # Sort doujins by title
+
     doujins.sort(key=lambda x: natural_key(x.get('title', '')))
-        
+
     return render_template('doujin_viewer.html', 
                          doujins=doujins,
+                         favorites=favorites_set,
                          search_query=search_query,
                          search_type=search_type,
+                         show_favorites=show_favorites,
                          languages=['english', 'japanese', 'chinese'])
 
     
@@ -2386,13 +2463,13 @@ def get_favorites():
         
         # Get doujin info for all favorites
         favorites = []
-        for doujin_id in favorite_ids:
+        for folder_id in favorite_ids:
             try:
-                doujin = get_doujin_info(doujin_id)
+                doujin = get_doujin_info(folder_id)
                 if doujin:
                     favorites.append(doujin)
             except Exception as e:
-                print(f"Error getting doujin info for {doujin_id}: {str(e)}")
+                print(f"Error getting doujin info for {folder_id}: {str(e)}")
         
         return jsonify({
             'success': True,

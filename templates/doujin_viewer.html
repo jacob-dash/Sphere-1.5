@@ -260,7 +260,7 @@
                                    placeholder="Search (use space for multiple terms...)"
                                    value="{{ search_query }}"
                                    autocomplete="off">
-                            <select name="type" class="form-select form-select-sm" style="max-width: 150px;">
+                            <select name="type" class="form-select form-select-sm" style="max-width: 170px;">
                                 <option value="title" {% if search_type == 'title' %}selected{% endif %}>Title</option>
                                 <option value="artist" {% if search_type == 'artist' %}selected{% endif %}>Artist</option>
                                 <option value="tag" {% if search_type == 'tag' %}selected{% endif %}>Tag</option>
@@ -268,6 +268,7 @@
                                 <option value="parody" {% if search_type == 'parody' %}selected{% endif %}>Parody</option>
                                 <option value="language" {% if search_type == 'language' %}selected{% endif %}>Language</option>
                                 <option value="category" {% if search_type == 'category' %}selected{% endif %}>Category</option>
+                                <option value="favorites" {% if search_type == 'favorites' %}selected{% endif %}>Favorites Only</option>
                             </select>
                             <button class="btn btn-primary btn-sm" type="submit">
                                 <i class="fas fa-search"></i>
@@ -279,6 +280,7 @@
                             {% endif %}
                         </div>
                     </form>
+                    <!-- Removed separate Favorites Only button; now in dropdown -->
                 </div>
                 <select id="sortBy" class="form-select form-select-sm" style="width: auto;">
                     <option value="newest">Sort by Newest</option>
@@ -322,6 +324,13 @@
                      onload="this.classList.add('loaded'); this.parentElement.classList.add('loaded');"
                      onerror="this.src='{{ url_for('static', filename='doujins/placeholder.jpg') }}'; return true;"
                      class="thumbnail-img">
+                <span class="star-icon favorite-btn {% if doujin.url_safe_id in favorites %}favorited{% endif %}"
+                      data-id="{{ doujin.url_safe_id }}"
+                      onclick="toggleFavorite(event, '{{ doujin.url_safe_id }}', this)"
+                      style="position: absolute; top: 8px; right: 8px; z-index: 2; cursor: pointer;">
+                    <i class="fa-star{% if doujin.url_safe_id in favorites %} fas favorited{% else %} far{% endif %}" style="font-size: 1.5rem; color: {% if doujin.url_safe_id in favorites %}gold{% else %}#ccc{% endif %};"></i>
+                </span>
+                    <option value="favorite">Sort by Favorite (★)</option>
             </div>
             <div class="card-body p-2">
                 <div class="d-flex align-items-center gap-2 mb-1">
@@ -439,42 +448,56 @@
 
 {% block scripts %}
 <script>
-// Debug logging utility
+// --- Favorite logic ---
+function toggleFavorite(event, id, el) {
+    event.stopPropagation();
+    if (!id) return;
+    fetch('/api/favorite', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ doujin_id: id })
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.success && el) {
+            const icon = el.querySelector('i');
+            if (data.is_favorite) {
+                el.classList.add('favorited');
+                if (icon) {
+                    icon.classList.add('fas', 'favorited');
+                    icon.classList.remove('far');
+                    icon.style.color = 'gold';
+                }
+            } else {
+                el.classList.remove('favorited');
+                if (icon) {
+                    icon.classList.remove('fas', 'favorited');
+                    icon.classList.add('far');
+                    icon.style.color = '#ccc';
+                }
+            }
+        }
+    });
+}
 function debugLog(context, message, data = null) {
     const timestamp = new Date().toISOString();
     console.log(`[${timestamp}] [${context}] ${message}`, data || '');
 }
-
-// Main functions
 function viewDoujin(id) {
     if (!id) return;
     window.location.href = `/doujins/${encodeURIComponent(id)}`;
 }
-
-// Application state management
 let gridView = 'grid';
-
-// Handle all DOM events
 document.addEventListener('DOMContentLoaded', function() {
-    // Initialize state
     gridView = localStorage.getItem('doujinGridView') || 'grid';
-    
-    // Get main elements
     const doujinGrid = document.getElementById('doujinGrid');
     const sortBy = document.getElementById('sortBy');
     const toggleView = document.getElementById('toggleView');
-    
-    // Exit if not on gallery page
     if (!doujinGrid) return;
-    
-    // Initialize view
     updateViewMode(gridView);
-    
-    // Set up event listeners
     if (sortBy) {
         sortBy.addEventListener('change', () => sortDoujins(doujinGrid, sortBy.value));
     }
-    
     if (toggleView) {
         toggleView.addEventListener('click', () => {
             gridView = gridView === 'grid' ? 'list' : 'grid';
@@ -482,27 +505,20 @@ document.addEventListener('DOMContentLoaded', function() {
             updateViewMode(gridView);
         });
     }
-
-    // Initialize tooltips if Bootstrap is available
     if (typeof bootstrap !== 'undefined') {
         const tooltips = document.querySelectorAll('[data-bs-toggle="tooltip"]');
         tooltips.forEach(el => new bootstrap.Tooltip(el));
     }
-});
 
-// View mode functions
+});
 function updateViewMode(mode) {
     debugLog('updateViewMode', 'Function called', { mode });
-    
     const doujinGrid = document.getElementById('doujinGrid');
     const toggleView = document.getElementById('toggleView');
-    
     if (!doujinGrid) {
         debugLog('updateViewMode', 'Grid not found');
         return;
     }
-    
-    // Update grid layout
     if (mode === 'grid') {
         doujinGrid.style.display = 'grid';
         doujinGrid.style.gridTemplateColumns = 'repeat(auto-fill, minmax(250px, 1fr))';
@@ -511,42 +527,37 @@ function updateViewMode(mode) {
         doujinGrid.style.flexDirection = 'column';
         doujinGrid.style.gap = '15px';
     }
-    
-    // Update items
     const items = Array.from(doujinGrid.getElementsByClassName('doujin-item'));
     items.forEach(item => {
         item.classList.remove(mode === 'grid' ? 'list-view' : 'grid-view');
         item.classList.add(mode === 'grid' ? 'grid-view' : 'list-view');
     });
-    
-    // Update toggle button icon
     if (toggleView) {
         const icon = toggleView.querySelector('i');
         if (icon) {
             icon.className = mode === 'grid' ? 'fas fa-list' : 'fas fa-th-large';
         }
     }
-
     debugLog('updateViewMode', 'View mode updated', { 
         mode, 
         itemCount: items.length 
     });
 }
-
 function sortDoujins(grid, sortValue) {
     if (!grid || !sortValue) {
         debugLog('sortDoujins', 'Missing parameters', { gridExists: !!grid, sortValue });
         return;
     }
-    
     const items = Array.from(grid.getElementsByClassName('doujin-item'));
     debugLog('sortDoujins', 'Starting sort', { itemCount: items.length, sortValue });
-    
     items.sort((a, b) => {
         const titleA = a.querySelector('.card-title')?.textContent?.trim() || '';
         const titleB = b.querySelector('.card-title')?.textContent?.trim() || '';
-        
+        const favA = a.querySelector('.favorite-btn i')?.classList.contains('fas') ? 1 : 0;
+        const favB = b.querySelector('.favorite-btn i')?.classList.contains('fas') ? 1 : 0;
         switch (sortValue) {
+            case 'favorite':
+                return favB - favA || titleA.localeCompare(titleB);
             case 'title':
                 return titleA.localeCompare(titleB);
             case 'title-desc':
@@ -555,7 +566,6 @@ function sortDoujins(grid, sortValue) {
                 return 0;
         }
     });
-    
     // Re-append sorted items
     items.forEach(item => grid.appendChild(item));
     debugLog('sortDoujins', 'Sort completed');
