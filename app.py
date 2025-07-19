@@ -1,3 +1,4 @@
+
 import os
 import json
 import concurrent.futures
@@ -20,6 +21,8 @@ import magic
 import io
 import re
 from urllib.parse import unquote
+# Import the multithreaded gallery scanner
+from gallery_utils import scan_doujin_gallery_multithreaded
 
 
 
@@ -1947,13 +1950,15 @@ def doujin_gallery():
     try:
         favorite_ids = favorites_set
         if os.path.exists(GALLERY_FOLDER):
-            folders = sorted(os.listdir(GALLERY_FOLDER))
+            # Use the new multithreaded scanner
+            folder_infos = scan_doujin_gallery_multithreaded(GALLERY_FOLDER, max_workers=10)
         else:
-            folders = []
+            folder_infos = []
             os.makedirs(GALLERY_FOLDER, exist_ok=True)
 
-        for folder in folders:
-            folder_path = os.path.join(GALLERY_FOLDER, folder)
+        for folder_info in folder_infos:
+            folder = folder_info['folder']
+            folder_path = folder_info['path']
             if not os.path.isdir(folder_path):
                 continue
 
@@ -1962,14 +1967,8 @@ def doujin_gallery():
             if not doujin_info:
                 continue
 
-            folder_path = os.path.join(GALLERY_FOLDER, folder)
-            if not os.path.isdir(folder_path):
-                continue
-            try:
-                has_image = any(f.lower().endswith(('.jpg', '.jpeg', '.png', '.gif')) for f in os.listdir(folder_path))
-            except Exception:
-                continue
-            if not has_image:
+            # Only show folders with images
+            if folder_info.get('image_count', 0) == 0:
                 continue
 
             # Only show favorites if filter is active
@@ -1997,6 +1996,15 @@ def doujin_gallery():
                     continue
 
             doujin_info['folder'] = folder
+            # Add cover and files for template compatibility
+            doujin_info['cover'] = folder_info.get('cover')
+            # List all image files for this doujin (for cover selection in template)
+            try:
+                files = [f for f in os.listdir(folder_path) if f.lower().endswith(('.jpg', '.jpeg', '.png', '.webp'))]
+                files.sort(key=natural_key)
+            except Exception:
+                files = []
+            doujin_info['files'] = files
             doujins.append(doujin_info)
 
     except Exception as e:
@@ -2010,16 +2018,6 @@ def doujin_gallery():
                          search_query=search_query,
                          search_type=search_type,
                          show_favorites=show_favorites,
-                         languages=['english', 'japanese', 'chinese'])
-
-    
-    # Sort doujins by title
-    doujins.sort(key=lambda x: natural_key(x.get('title', '')))
-    
-    return render_template('doujin_viewer.html', 
-                         doujins=doujins,
-                         search_query=search_query,
-                         search_type=search_type,
                          languages=['english', 'japanese', 'chinese'])
 
 
