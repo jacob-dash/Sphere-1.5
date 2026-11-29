@@ -573,12 +573,13 @@ def main():
     """
     Main function demonstrating the OAuth flow.
     """
-    # You need to replace this with your actual client ID from MyAnimeList
-    CLIENT_ID = "REDACTED_MAL_CLIENT_ID"
-    CLIENT_SECRET = "REDACTED_MAL_CLIENT_SECRET"  # Optional - only needed if your app requires it
-    
-    if CLIENT_ID == "YOUR_CLIENT_ID_HERE":
-        print("Please update the CLIENT_ID variable with your actual MyAnimeList client ID")
+    # Credentials come from the environment or .env (see .env.example)
+    from config import Config
+    CLIENT_ID = Config.MAL_CLIENT_ID
+    CLIENT_SECRET = Config.MAL_CLIENT_SECRET or None  # Optional - only needed if your app requires it
+
+    if not CLIENT_ID:
+        print("Please set MAL_CLIENT_ID (and MAL_CLIENT_SECRET) in your environment or .env file")
         print("You can get one from: https://myanimelist.net/apiconfig")
         return
     
