@@ -80,10 +80,7 @@ if __name__ == '__main__':
     print("📋 Available URLs:")
     print("   • Dashboard: http://localhost:5000")
     print("   • Demo Mode: http://localhost:5000/demo")
-    print("   • Performance Metrics: http://localhost:5000/api/performance/metrics")
-    print("   • Cache Statistics: http://localhost:5000/api/cache/stats")
-    print("   • Database Status: http://localhost:5000/api/database/status")
-    print("   • Test Optimizations: http://localhost:5000/test-optimizations")
+    print("   • Performance Metrics: http://localhost:5000/api/performance")
     print("   • Auth Status: http://localhost:5000/auth-status")
     print("   • Re-auth: http://localhost:5000/reauth")
     print("=" * 70)
@@ -112,7 +109,8 @@ if __name__ == '__main__':
         
         # Import and run Flask app
         from app import app
-        app.run(debug=True, host='0.0.0.0', port=5000, use_reloader=False, threaded=True)
+        from config import Config
+        app.run(debug=Config.DEBUG, host=Config.HOST, port=Config.PORT, use_reloader=False, threaded=True)
         
     except ImportError as e:
         print(f"❌ Import Error: {e}")

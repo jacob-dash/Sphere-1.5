@@ -5,62 +5,7 @@
 {% block content %}
 <!-- Loading Overlay -->
 {% if loading %}
-<div id="loadingOverlay" class="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center" style="background: rgba(0,0,0    // Fetch calendar data
-    fetch(`/api/anime-calendar?week_offset=${currentWeekOffset}`)
-        .t                calendarHTML += `
-                    <div class="anime-entry ${isWatching ? 'watching' : ''}" 
-                         onclick="showAnimeDetails(${anime.id})">
-                        <div class="anime-entry-content">
-                            ${image ? `<img src="${image}" alt="${anime.title}" class="anime-calendar-image">` : ''}
-                            <div class="anime-info">
-                                <div class="anime-time">${time} ${score}</div>
-                                <div class="anime-title">${anime.title}</div>
-                                <div class="anime-episode">Episode ${episode}</div>
-                            </div>
-                        </div>`;e => response.json())
-        .then(data => {
-            if (data.error) {
-                throw new Error(data.error);
-            }
-            // Check if schedule is empty and try test endpoint
-            const totalEntries = Object.values(data.schedule || {}).reduce((sum, day) => sum + day.length, 0);
-            if (totalEntries === 0) {
-                console.log('No anime found, trying test calendar...');
-                return fetch('/api/test-calendar').then(r => r.json());
-            }
-            return data;
-        })
-        .then(data => {
-            renderCalendar(data);
-        })
-        .catch(error => {
-            console.error('Error loading calendar:', error);
-            calendarContainer.innerHTML = `
-                <div class="alert alert-warning m-3">
-                    <i class="fas fa-exclamation-triangle me-2"></i>
-                    Failed to load anime calendar: ${error.message}
-                    <button class="btn btn-sm btn-outline-primary ms-2" onclick="loadTestCalendar()">Load Test Data</button>
-                </div>
-            `;
-        });
-}
-
-function loadTestCalendar() {
-    const calendarContainer = document.getElementById('animeCalendar');
-    calendarContainer.innerHTML = '<div class="text-center p-3"><i class="fas fa-spinner fa-spin"></i> Loading test data...</div>';
-    
-    fetch('/api/test-calendar')
-        .then(response => response.json())
-        .then(data => {
-            renderCalendar(data);
-        })
-        .catch(error => {
-            console.error('Error loading test calendar:', error);
-            calendarContainer.innerHTML = `
-                <div class="alert alert-danger m-3">
-                    <i class="fas fa-exclamation-triangle me-2"></i>
-                    Failed to load test calendar: ${error.message}
-                </div>`;9999;">
+<div id="loadingOverlay" class="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center" style="background: rgba(0,0,0,0.3); z-index: 9999;">
     <div class="text-center text-white">
         <div class="spinner-border mb-3" role="status">
             <span class="visually-hidden">Loading...</span>

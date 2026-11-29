@@ -37,8 +37,9 @@ class Config:
     # Flask Configuration
     # Without SECRET_KEY set, a random key is generated and sessions reset on restart.
     SECRET_KEY = os.getenv('SECRET_KEY') or secrets.token_hex(32)
-    DEBUG = os.getenv('FLASK_DEBUG', 'True').lower() == 'true'
-    HOST = os.getenv('FLASK_HOST', '0.0.0.0')
+    # Debug mode and LAN exposure are opt-in: the Flask debugger allows code execution.
+    DEBUG = os.getenv('FLASK_DEBUG', 'False').lower() == 'true'
+    HOST = os.getenv('FLASK_HOST', '127.0.0.1')
     PORT = int(os.getenv('FLASK_PORT', 5000))
     
     # Cache Configuration
