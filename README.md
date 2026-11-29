@@ -13,6 +13,9 @@ every other hobby project onto, until it turned into a single unified
 application. This repository is that starting point, kept as it was before the
 rest was added — just the anime tracker and the manga viewer.
 
+> **About the name:** "Sphere" is an inside joke, picked to poke fun at a
+> group of people we didn't much like. It stuck.
+
 ## What came next
 
 Before my transition to Rust, this app was about half rewritten in Django to
