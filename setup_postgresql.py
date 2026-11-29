@@ -56,17 +56,16 @@ def setup_postgresql():
         conn.close()
         print("✅ PostgreSQL connection successful!")
         
-        # Create environment file
-        env_content = f"""# MyAnimeList Dashboard - PostgreSQL Configuration
-DATABASE_URL={database_url}
-ENABLE_COMPRESSION=True
-ENABLE_ETAG=True
-RATE_LIMIT_PER_MINUTE=60
-VIRTUAL_SCROLL_THRESHOLD=100
-"""
-        
-        with open('.env', 'w') as f:
-            f.write(env_content)
+        # Set DATABASE_URL in .env, keeping every other setting (MAL credentials etc.)
+        lines = []
+        if os.path.exists('.env'):
+            with open('.env', encoding='utf-8') as f:
+                lines = [line for line in f.read().splitlines()
+                         if not line.strip().startswith('DATABASE_URL=')]
+        lines.append(f"DATABASE_URL={database_url}")
+
+        with open('.env', 'w', encoding='utf-8') as f:
+            f.write("\n".join(lines) + "\n")
         
         print("✅ Configuration saved to .env file")
         print("\n🚀 Setup complete! You can now run:")

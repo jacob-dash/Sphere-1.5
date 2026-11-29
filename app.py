@@ -1,4 +1,3 @@
-
 import os
 import json
 import concurrent.futures
@@ -14,7 +13,6 @@ from werkzeug.utils import secure_filename
 from PIL import Image
 import shutil
 from config import Config
-from main import MyAnimeListOAuth
 from main import MyAnimeListOAuth, load_saved_tokens
 import zipfile
 import magic
@@ -30,55 +28,15 @@ app = Flask(__name__)
 app.secret_key = Config.SECRET_KEY
 CORS(app, resources={r"/api/*": {"origins": "*"}})
 
-# --- API endpoint to get all favorites ---
-@app.route('/api/favorites', methods=['GET'])
-def api_get_favorites():
-    """Return the list of favorite doujin folder names as JSON (matches doujin_favorites.json)."""
-    favs = list(load_favorites())
-    response = jsonify({'success': True, 'favorites': favs})
-    response.headers['Cache-Control'] = 'no-store'
-    return response
-import os
-import json
-import concurrent.futures
-import threading
-import time
-import random
-import glob
-import hashlib
-from datetime import datetime, timedelta
-from flask import Flask, render_template, jsonify, request, redirect, url_for, session, make_response, g, flash, send_file, send_from_directory
-from flask_cors import CORS
-from werkzeug.utils import secure_filename
-from PIL import Image
-import shutil
-from config import Config
-from main import MyAnimeListOAuth
-from main import MyAnimeListOAuth, load_saved_tokens
-import zipfile
-import magic
-import io
-import re
-from urllib.parse import unquote
-
-
-
-app = Flask(__name__)
-app.secret_key = Config.SECRET_KEY
-CORS(app, resources={r"/api/*": {"origins": "*"}})
-
 # --- Favorite persistence ---
 FAVORITES_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'doujin_favorites.json')
 
 def load_favorites():
     try:
-        print(f"[DEBUG] Loading favorites from: {FAVORITES_JSON}")
         with open(FAVORITES_JSON, 'r', encoding='utf-8') as f:
             data = json.load(f)
-            print(f"[DEBUG] Loaded favorites content: {data}")
             return set(data)
-    except Exception as e:
-        print(f"[DEBUG] Failed to load favorites: {e}")
+    except (OSError, ValueError):
         return set()
 
 def save_favorites(favs):
@@ -104,13 +62,7 @@ def api_toggle_favorite():
     save_favorites(favs)
     return jsonify({'success': True, 'is_favorite': is_favorite})
 
-# Custom route to serve gallery images with special characters in folder names
-
-# ...existing code continues...
-
 # Import optimization modules
-
-from config import Config
 
 # Try to import enhanced modules, fallback to basic ones
 try:
@@ -1265,7 +1217,9 @@ def logout():
 def api_performance():
     """API endpoint for performance statistics."""
     try:
-        stats = performance_monitor.get_stats()
+        # The enhanced monitor exposes get_comprehensive_stats(); the basic one get_stats()
+        get_stats = getattr(performance_monitor, 'get_comprehensive_stats', None) or performance_monitor.get_stats
+        stats = get_stats()
         cache_stats = cache_manager.get_stats()
         
         # Combine performance and cache statistics
@@ -1532,167 +1486,6 @@ def anime_calendar():
     except Exception as e:
         print(f"Calendar error: {e}")
         return jsonify({'error': str(e)}), 500
-        return jsonify({'error': str(e)}), 500
-
-@app.route('/api/test-calendar')
-def test_calendar():
-    """Test endpoint for calendar without authentication (for debugging)."""
-    try:
-        # Simple test data
-        today = datetime.now().date()
-        week_start = today - timedelta(days=today.weekday())
-        week_end = week_start + timedelta(days=6)
-        
-        # Create test schedule
-        schedule = {}
-        test_anime = [
-            {
-                'title': 'Attack on Titan', 
-                'time': '19:00',
-                'image': 'https://cdn.myanimelist.net/images/anime/10/47347.jpg'
-            },
-            {
-                'title': 'Demon Slayer', 
-                'time': '20:00',
-                'image': 'https://cdn.myanimelist.net/images/anime/1286/99889.jpg'
-            },
-            {
-                'title': 'One Piece', 
-                'time': '21:00',
-                'image': 'https://cdn.myanimelist.net/images/anime/6/73245.jpg'
-            }
-        ]
-        
-        for i in range(7):
-            date = week_start + timedelta(days=i)
-            date_str = date.isoformat()
-            schedule[date_str] = []
-            
-            # Add some test anime to each day
-            for j, anime in enumerate(test_anime):
-                if (i + j) % 2 == 0:  # Distribute anime across days
-                    schedule[date_str].append({
-                        'id': 1000 + j,
-                        'title': f"{anime['title']} - Day {i+1}",
-                        'broadcast_time': anime['time'],
-                        'episode': j + 1,
-                        'in_user_list': j == 0,
-                        'image': anime['image'],
-                        'score': 8.5,
-                        'score_display': '★ 8.5'
-                    })
-        
-        calendar_data = {
-            'schedule': schedule,
-            'week_start': week_start.isoformat(),
-            'week_end': week_end.isoformat(),
-            'data_source': 'Test Data'
-        }
-        
-        return jsonify(calendar_data)
-        
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
-
-@app.route('/test-anime/<status>')
-def test_anime_list(status):
-    """Test anime list without authentication - DEBUG ONLY"""
-    print(f"🧪 TEST: Accessing anime list for status: {status}")
-    
-    try:
-        # Use the existing OAuth instance function that handles client_id properly
-        if not is_authenticated():
-            return "❌ Not authenticated. Please visit /login first or use the main /anime/<status> route after authentication."
-        
-        oauth = get_oauth_instance()
-        
-        # Try to get anime list
-        print(f"🧪 TEST: Attempting to fetch anime list...")
-        anime_list = oauth.get_all_user_anime_list(status=status)
-        print(f"🧪 TEST: Received {len(anime_list) if anime_list else 0} items")
-        
-        if anime_list and len(anime_list) > 0:
-            print(f"🧪 TEST: First item: {anime_list[0]}")
-        
-        status_names = {
-            'watching': 'Currently Watching',
-            'completed': 'Completed', 
-            'plan_to_watch': 'Plan to Watch',
-            'on_hold': 'On Hold',
-            'dropped': 'Dropped'
-        }
-        
-        return render_template('test_anime_list.html',
-                             anime_list=anime_list,
-                             status=status,
-                             status_name=status_names.get(status, status.title()))
-    except Exception as e:
-        print(f"🧪 TEST ERROR: {e}")
-        return render_template('error.html', error=str(e))
-
-def test_optimizations():
-    """Run a series of tests to verify optimizations are working."""
-    results = {
-        'timestamp': time.time(),
-        'tests': {}
-    }
-    
-    # Test 1: Cache system
-    test_key = "optimization_test"
-    cache_manager.set(test_key, {"test": "data"}, 60)
-    cached_data = cache_manager.get(test_key)
-    results['tests']['cache_system'] = {
-        'status': 'pass' if cached_data else 'fail',
-        'details': 'Cache storage and retrieval working'
-    }
-    
-    # Test 2: Performance monitoring
-    perf_stats = performance_monitor.get_stats()
-    results['tests']['performance_monitoring'] = {
-        'status': 'pass' if perf_stats else 'fail',
-        'details': f"Tracking {perf_stats.get('total_requests', 0)} requests"
-    }
-    
-    # Test 3: Background tasks
-    task_status = 'pass' if background_task_manager.running else 'fail'
-    results['tests']['background_tasks'] = {
-        'status': task_status,
-        'details': f"Background manager running: {background_task_manager.running}"
-    }
-    
-    # Test 4: Configuration
-    config_test = hasattr(Config, 'DEFAULT_CACHE_TTL')
-    results['tests']['configuration'] = {
-        'status': 'pass' if config_test else 'fail',
-        'details': f"Config loaded, cache TTL: {getattr(Config, 'DEFAULT_CACHE_TTL', 'N/A')}"
-    }
-    
-    # Test 5: Request deduplication
-    dedup_test = hasattr(request_deduplicator, 'active_requests')
-    results['tests']['request_deduplication'] = {
-        'status': 'pass' if dedup_test else 'fail',
-        'details': 'Request deduplicator initialized'
-    }
-    
-    # Overall status
-    all_tests_pass = all(test['status'] == 'pass' for test in results['tests'].values())
-    results['overall_status'] = 'pass' if all_tests_pass else 'fail'
-    results['message'] = 'All optimizations working correctly!' if all_tests_pass else 'Some optimizations have issues'
-    
-    return results
-
-@app.route('/api/test-optimizations')
-def api_test_optimizations():
-    """API endpoint to run optimizations test."""
-    try:
-        results = test_optimizations()
-        return jsonify(results)
-    except Exception as e:
-        return jsonify({
-            'overall_status': 'fail',
-            'error': str(e),
-            'message': 'Error testing optimizations'
-        }), 500
 
 @app.route('/api/update-status', methods=['POST'])
 def api_update_status():
@@ -1925,12 +1718,6 @@ def make_url_safe(text):
     from urllib.parse import quote
     return quote(text, safe='')
 
-GALLERY_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'doujins', 'gallery')
-
-# Define constants
-GALLERY_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'doujins', 'gallery')
-
-# Global constants
 GALLERY_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'static', 'doujins', 'gallery')
 
 def natural_key(string):
@@ -2396,10 +2183,6 @@ def serve_doujin_file(folder, filename):
     except Exception as e:
         app.logger.error(f"Error serving file {folder}/{filename}: {e}")
         return "Error serving file", 500
-
-# Initialize doujin favorite manager
-from database import DoujinFavoriteManager
-favorite_manager = DoujinFavoriteManager(db_manager)
 
 @app.route('/api/toggle-favorite', methods=['POST'])
 def toggle_favorite():

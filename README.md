@@ -1,195 +1,150 @@
-# MyAnimeList OAuth 2.0 Authentication & Dashboard
+# Sphere 1.5
 
-This project implements OAuth 2.0 authentication for the MyAnimeList API using PKCE (Proof Key for Code Exchange) and provides a comprehensive anime dashboard to view your watching progress.
+**A self-hosted anime tracker and manga viewer — and the foundation Sphere grew out of.**
 
-## ✨ Features
+![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
+![Flask](https://img.shields.io/badge/flask-2.3%2B-000000?logo=flask&logoColor=white)
+![Database](https://img.shields.io/badge/db-PostgreSQL%20%7C%20SQLite-336791?logo=postgresql&logoColor=white)
+![Status](https://img.shields.io/badge/status-archived%20base-lightgrey)
 
-### 🔐 **Authentication**
-- OAuth 2.0 with PKCE implementation
-- Secure token storage and reuse
-- Automatic re-authentication when needed
+Sphere started as two things in one Flask app: a dashboard for my MyAnimeList
+account and a reader for a local manga library. It became the place I bolted
+every other hobby project onto, until it turned into a single unified
+application. This repository is that starting point, kept as it was before the
+rest was added — just the anime tracker and the manga viewer.
 
-### 📊 **Anime Dashboard**
-- **Statistics Overview**: See totals for all your anime statuses
-- **Currently Watching**: View progress with episode counts and progress bars
-- **Completed Anime**: See your finished series with ratings
-- **Plan to Watch**: Browse your watchlist
-- **On Hold & Dropped**: Review paused or abandoned series
-- **Episode Tracking**: See episodes watched vs total episodes
-- **Score Comparison**: Your ratings vs MAL community ratings
-- **Progress Bars**: Visual progress indicators for ongoing series
+## What it does
 
-### 🔍 **Search & Browse**
-- Search MyAnimeList database
-- View anime details including episodes, scores, and genres
-- Interactive menu system for easy navigation
+### Anime tracker
 
-## Setup
+- **Dashboard** — list totals, charts, and what you're currently watching, with progress bars.
+- **Lists** — browse Watching, Completed, Plan to Watch, On Hold and Dropped, with virtual scrolling for large lists.
+- **Editing** — change status, bump episode counts, and add or remove titles without leaving the page.
+- **Search** — search the MyAnimeList catalogue and add results straight to a list.
+- **Airing calendar** — a week view of when the shows on your list air.
+- **Demo mode** — `/demo` renders the dashboard with sample data, no account needed.
 
-1. **Get your Client ID from MyAnimeList:**
-   - Go to https://myanimelist.net/apiconfig
-   - Create a new API client
-   - Set App Redirect URL to: `http://localhost:8080/callback`
-   - Copy your Client ID and Client Secret
+### Manga viewer
 
-2. **Add your credentials:**
-   - Copy `.env.example` to `.env`
-   - Fill in `MAL_CLIENT_ID` and `MAL_CLIENT_SECRET` (`.env` is gitignored - never commit it)
+- **Local gallery** — every folder in `static/doujins/gallery/` is a book; pages are the images inside it.
+- **Uploads** — drop in a `.zip` or `.cbz` (up to 100 MB) and it is unpacked into the gallery.
+- **Metadata** — an optional `metadata.json` or `info.json` per folder supplies title, artists, tags and languages.
+- **Search and sort** — filter by title, artist, tag, character, parody, language or category.
+- **Favorites** — star books and filter down to them.
+- **Reader** — page-by-page view with arrow-key navigation.
 
-3. **Install dependencies:**
-   ```bash
-   pip install -r requirements.txt
-   ```
+### Under the hood
 
-## Usage
+- OAuth 2.0 with PKCE against the MyAnimeList API; tokens are stored locally and reused between runs.
+- PostgreSQL when `DATABASE_URL` is set, SQLite otherwise — no setup needed for the fallback.
+- Two-level cache (memory + database), request deduplication, gzip and ETag responses.
+- Parallel API fetching and a multithreaded gallery scanner.
 
-### First Time Setup
-```bash
-python main.py
-```
+## Quick start
 
-The script will:
-1. Guide you through the setup verification
-2. Open your browser for MyAnimeList authentication
-3. Save tokens for future use
-4. Display your anime dashboard
-
-### Subsequent Runs
-After initial setup, the script will:
-1. Automatically load saved tokens
-2. Verify they're still valid
-3. Jump straight to your anime dashboard
-
-## Dashboard Features
-
-### 📈 **Statistics Summary**
-```
-📊 SUMMARY STATISTICS:
-   Currently Watching: 15
-   Completed: 127
-   Plan to Watch: 89
-   On Hold: 3
-   Dropped: 5
-   Total Episodes Watched: 2,847
-   Total Anime Entries: 239
-```
-
-### 📺 **Detailed Lists with Progress**
-```
-📺 CURRENTLY WATCHING (15 total)
-============================================================
- 1. Attack on Titan: The Final Season
-    Episodes: 16/28 [████████░░] 57.1%
-    Scores: Your: 9/10 | MAL: 9.0/10
-    Last updated: 2025-01-15
-
- 2. Demon Slayer: Hashira Training Arc
-    Episodes: 3/8 [███░░░░░░░] 37.5%
-    Scores: Your: Not rated | MAL: 8.2/10
-    Last updated: 2025-01-12
-```
-
-### 🎯 **Interactive Menu Options**
-1. View all watching anime
-2. View all completed anime
-3. View all plan to watch anime
-4. View on hold anime
-5. View dropped anime
-6. Search for anime
-7. Refresh dashboard
-8. Re-authenticate
-9. Exit
-
-### 🔍 **Anime Search**
-```
-🔍 SEARCH RESULTS for 'attack on titan':
-============================================================
- 1. Attack on Titan
-     Episodes: 25
-     MAL Score: 9.0/10
-     Genres: Action, Drama, Fantasy
-
- 2. Attack on Titan: The Final Season
-     Episodes: 16
-     MAL Score: 9.0/10
-     Genres: Action, Drama, Fantasy
-```
-
-## OAuth 2.0 Flow
-
-1. **Code Verifier & Challenge**: Generates a 128-character code verifier and uses it as the challenge (plain method)
-2. **Authorization Request**: Redirects user to MyAnimeList for authentication
-3. **Authorization Code**: Captures the code via local server callback
-4. **Token Exchange**: Exchanges the code for access and refresh tokens
-5. **Token Storage**: Saves tokens locally for future use
-
-## File Structure
-
-```
-📁 Anime/
-├── main.py              # Main OAuth & dashboard implementation
-├── requirements.txt     # Python dependencies
-├── README.md           # This file
-├── SETUP_GUIDE.md      # Detailed setup instructions
-└── mal_tokens.json     # Saved authentication tokens (created after login)
-```
-
-## Security Notes
-
-- The tokens are saved to `mal_tokens.json` - keep this file secure
-- Access tokens expire (usually after 1 hour)
-- Refresh tokens can be used to get new access tokens
-- Never share your Client ID, Client Secret, or tokens publicly
-- Uses PKCE to prevent authorization code interception attacks
-
-## Troubleshooting
-
-**"Invalid redirect URI" errors:**
-- Ensure your redirect URI is exactly: `http://localhost:8080/callback`
-- Check for typos, extra spaces, or wrong port numbers
-
-**"Authentication keeps asking for login":**
-- Make sure you're logged into MyAnimeList in your browser first
-- Clear browser cookies for myanimelist.net if needed
-
-**"Saved tokens no longer valid":**
-- The script will automatically re-authenticate when tokens expire
-- Choose option 8 from the menu to force re-authentication
-
-## Example Usage Session
+Requires Python 3.10+ and a [MyAnimeList API client](https://myanimelist.net/apiconfig)
+with the redirect URL set to `http://localhost:8080/callback`.
 
 ```bash
-$ python main.py
-Found saved tokens!
-Using saved authentication tokens...
-✓ Successfully authenticated as: YourUsername
+git clone https://github.com/ru-dash/Sphere-1.5.git
+cd Sphere-1.5
 
-🎌 YOUR MYANIMELIST DASHBOARD
-================================================================================
-📊 SUMMARY STATISTICS:
-   Currently Watching: 5
-   Completed: 42
-   Plan to Watch: 23
-   On Hold: 1
-   Dropped: 2
-   Total Episodes Watched: 1,247
-   Total Anime Entries: 73
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
 
-📺 CURRENTLY WATCHING (5 total)
-============================================================
-[Shows your currently watching anime with progress bars]
-
-MYANIMELIST DASHBOARD - OPTIONS:
-1. View all watching anime
-2. View all completed anime
-...
-Enter your choice (1-9): 
+cp .env.example .env             # then fill in the values below
+python run_web.py
 ```
 
-## API Endpoints Used
+The app opens at <http://localhost:5000>. Sign in with MyAnimeList from the
+login page, or go to `/demo` to look around first.
 
-- `GET /v2/users/@me` - User profile information
-- `GET /v2/users/@me/animelist` - User's anime list by status
-- `GET /v2/anime` - Search anime database
+## Configuration
 
-This tool makes it easy to track your anime watching progress and discover new series to watch!
+Settings are read from environment variables or a `.env` file in the project
+root. `.env` is gitignored — keep credentials there, never in code.
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `MAL_CLIENT_ID` | yes | — | MyAnimeList API client ID |
+| `MAL_CLIENT_SECRET` | yes | — | MyAnimeList API client secret |
+| `SECRET_KEY` | recommended | random per start | Flask session signing key |
+| `DATABASE_URL` | no | SQLite | `postgresql://user:password@host:5432/dbname` |
+| `FLASK_HOST` | no | `127.0.0.1` | Bind address |
+| `FLASK_PORT` | no | `5000` | Port |
+| `FLASK_DEBUG` | no | `false` | Flask debug mode |
+
+Cache lifetimes, pagination sizes and other tuning knobs are listed in
+[`config.py`](config.py).
+
+> [!WARNING]
+> The app has no access control of its own. Leave `FLASK_HOST` on `127.0.0.1`
+> unless you trust the network, and never combine `0.0.0.0` with
+> `FLASK_DEBUG=true` — the Flask debugger lets anyone who can reach it run code.
+
+### PostgreSQL (optional)
+
+SQLite works out of the box. To use PostgreSQL instead, create a database and
+either set `DATABASE_URL` yourself or let the helper test the connection and
+write it to `.env` for you:
+
+```bash
+python setup_postgresql.py
+```
+
+## Adding manga
+
+Put each book in its own folder under `static/doujins/gallery/`, or upload an
+archive from the gallery page. Images are shown in natural filename order.
+
+```text
+static/doujins/gallery/
+└── My Book Title/
+    ├── metadata.json      # optional
+    ├── 001.jpg
+    ├── 002.jpg
+    └── ...
+```
+
+```json
+{
+  "title": "My Book Title",
+  "artist": ["Artist Name"],
+  "tag": ["tag one", "tag two"],
+  "language": ["english"]
+}
+```
+
+The gallery folder is gitignored, so your library stays on your machine.
+
+## Project layout
+
+```text
+app.py                          Flask app: routes for the tracker, viewer and APIs
+main.py                         MyAnimeList OAuth 2.0 (PKCE) client; also runs as a CLI
+run_web.py                      Entry point - starts the web server
+config.py                       Settings, loaded from the environment / .env
+database.py                     PostgreSQL / SQLite layer and favorites storage
+gallery_utils.py                Multithreaded gallery scanner
+cache_manager.py                File cache and request deduplication
+enhanced_cache_manager.py       Memory + database cache
+performance_monitor.py          Basic request metrics (fallback)
+enhanced_performance_monitor.py Request, API and system metrics
+optimization.py                 Compression, ETag and rate-limit helpers
+async_utils.py                  Background tasks and search debouncing
+setup_postgresql.py             Optional PostgreSQL connection helper
+templates/                      Jinja templates
+static/                         CSS, JS and the local gallery
+```
+
+`python main.py` runs the original terminal version of the tracker — the
+script the web app was built on top of.
+
+## Notes
+
+- This is a personal project for a single user on a trusted machine, not a
+  hardened multi-user service.
+- Runtime files — `.env`, `mal_tokens.json`, `*.db`, `cache/` and the gallery —
+  are created locally and ignored by git.
+- Not affiliated with MyAnimeList.
