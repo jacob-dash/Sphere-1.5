@@ -13,6 +13,23 @@ every other hobby project onto, until it turned into a single unified
 application. This repository is that starting point, kept as it was before the
 rest was added — just the anime tracker and the manga viewer.
 
+## What came next
+
+Before my transition to Rust, this app was about half rewritten in Django to
+make room for everything else I wanted in one place:
+
+- **Web terminal**
+- **Discord relay**
+- **Game integration** — notably Minecraft and EVE Online
+- **NewsMap**
+- **ImageHost**
+- **Mumble connector**
+
+I'll eventually publish that version too. Cleaning the personal information
+out of those repositories is going to take a while, so for now this is the
+only public piece. This one stays up either way — I love the simplicity of
+Flask, and I love Python.
+
 ## What it does
 
 ### Anime tracker
