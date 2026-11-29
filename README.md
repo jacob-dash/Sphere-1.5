@@ -32,9 +32,9 @@ This project implements OAuth 2.0 authentication for the MyAnimeList API using P
    - Set App Redirect URL to: `http://localhost:8080/callback`
    - Copy your Client ID and Client Secret
 
-2. **Update the script:**
-   - Open `main.py`
-   - Replace the CLIENT_ID and CLIENT_SECRET with your actual values
+2. **Add your credentials:**
+   - Copy `.env.example` to `.env`
+   - Fill in `MAL_CLIENT_ID` and `MAL_CLIENT_SECRET` (`.env` is gitignored - never commit it)
 
 3. **Install dependencies:**
    ```bash

@@ -6,17 +6,37 @@ Centralizes all configuration settings with environment variable support.
 """
 
 import os
+import secrets
 from typing import Dict, Any
+
+
+def _load_dotenv(path: str = '.env') -> None:
+    """Load KEY=VALUE pairs from a local .env file without overriding real env vars."""
+    env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), path)
+    if not os.path.isfile(env_path):
+        return
+    with open(env_path, encoding='utf-8') as env_file:
+        for line in env_file:
+            line = line.strip()
+            if not line or line.startswith('#') or '=' not in line:
+                continue
+            key, value = line.split('=', 1)
+            os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_dotenv()
+
 
 class Config:
     """Configuration management with environment variable support."""
-    
-    # API Configuration
-    MAL_CLIENT_ID = os.getenv('MAL_CLIENT_ID', 'REDACTED_MAL_CLIENT_ID')
-    MAL_CLIENT_SECRET = os.getenv('MAL_CLIENT_SECRET', 'REDACTED_MAL_CLIENT_SECRET')
-    
+
+    # API Configuration - set these in the environment or in .env (see .env.example)
+    MAL_CLIENT_ID = os.getenv('MAL_CLIENT_ID', '')
+    MAL_CLIENT_SECRET = os.getenv('MAL_CLIENT_SECRET', '')
+
     # Flask Configuration
-    SECRET_KEY = os.getenv('SECRET_KEY', 'your-secret-key-here-change-this-in-production')
+    # Without SECRET_KEY set, a random key is generated and sessions reset on restart.
+    SECRET_KEY = os.getenv('SECRET_KEY') or secrets.token_hex(32)
     DEBUG = os.getenv('FLASK_DEBUG', 'True').lower() == 'true'
     HOST = os.getenv('FLASK_HOST', '0.0.0.0')
     PORT = int(os.getenv('FLASK_PORT', 5000))
@@ -64,7 +84,7 @@ class Config:
     CACHE_STATS_FILE = os.getenv('CACHE_STATS_FILE', 'cache_stats.json')
     
     # Database Configuration
-    DATABASE_URL = os.getenv('DATABASE_URL', 'postgresql://myanimelist:REDACTED@localhost:5432/myanimelist_dashboard')  # PostgreSQL with custom user
+    DATABASE_URL = os.getenv('DATABASE_URL', '')  # PostgreSQL URL; empty falls back to SQLite
     SQLITE_PATH = os.getenv('SQLITE_PATH', 'anime_cache.db')  # SQLite fallback
     MAX_CONNECTIONS = int(os.getenv('MAX_CONNECTIONS', '10'))  # Connection pool size
     CONNECTION_TIMEOUT = int(os.getenv('CONNECTION_TIMEOUT', '30'))  # Connection timeout

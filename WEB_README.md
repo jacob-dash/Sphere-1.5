@@ -36,9 +36,9 @@ A beautiful web interface for viewing your MyAnimeList anime collection with OAu
 # Install dependencies
 pip install -r requirements.txt
 
-# Update credentials in app.py (lines 12-13)
-CLIENT_ID = "your_client_id_here"
-CLIENT_SECRET = "your_client_secret_here"
+# Add credentials: copy .env.example to .env and fill in
+# MAL_CLIENT_ID, MAL_CLIENT_SECRET and SECRET_KEY
+cp .env.example .env
 ```
 
 ### 2. Run Web Server
@@ -163,11 +163,11 @@ Search Results for "attack on titan":
 4. Copy Client ID and Client Secret to `app.py`
 
 ### Flask Configuration
-```python
-# In app.py
-CLIENT_ID = "your_client_id_here"
-CLIENT_SECRET = "your_client_secret_here"
-app.secret_key = "your-secret-key-here"  # Change this!
+```bash
+# In .env (gitignored)
+MAL_CLIENT_ID=your_client_id_here
+MAL_CLIENT_SECRET=your_client_secret_here
+SECRET_KEY=a-long-random-string
 ```
 
 ## 🚨 Security Notes
