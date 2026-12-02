@@ -66,7 +66,7 @@ Requires Python 3.10+ and a [MyAnimeList API client](https://myanimelist.net/api
 with the redirect URL set to `http://localhost:8080/callback`.
 
 ```bash
-git clone https://github.com/ru-dash/Sphere-1.5.git
+git clone https://github.com/jacob-dash/Sphere-1.5.git
 cd Sphere-1.5
 
 python -m venv .venv
